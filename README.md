@@ -25,17 +25,38 @@ The reframe cache (`reframe-cache.json`, committed) keys on provider + model + p
 
 ## Setup
 
-1. **Clone this repo** (one copy per site) and `npm ci` (Node 22+).
-2. **Edit `wiki-site.config.json`** — the only file a deployment must touch:
-   - `site.title`, `site.baseUrl`, `site.password` (gate on/off), `site.spelling` ("US" or "UK")
-   - `vault`: absolute path to your vault's `wiki/` directory
-   - `courses`: one entry per course — `dir` (e.g. `classes/bio10`), `name`, optional `cohort`
-   - `provider`: see below
-   - optional: `leakMarkers` (extra phrases that must never survive into student pages), `schedule.hour`
-3. **Run a sync**: `node sync.mjs`. First run rewrites every public page (model cost); later runs only pay for changed pages.
-4. **Preview**: `npx quartz build --serve` → http://localhost:8080 (no password gate locally; the gate is the Vercel middleware).
-5. **Deploy**: push to GitHub, import into Vercel (build command and output dir are preconfigured in `vercel.json`), then `vercel env add SITE_PASSWORD`.
-6. **Automate** (macOS): `./install-autosync.sh` registers a daily publish; it prints the one-time Keychain command for the API key.
+```bash
+npm ci && npm run setup
+```
+
+That is the whole local setup. The wizard finds your vault on disk, reads the courses out of it, locates your calendar page and checks the term dates, asks the handful of things it cannot know, stores your API key in the Keychain, and runs the first build. Re-run it any time to change a setting rather than hand-editing JSON.
+
+Then:
+
+```bash
+npm start      # preview at http://localhost:8080
+npm run doctor # check the whole install, in plain language
+```
+
+**To put it online:** push to GitHub, import the repo into Vercel (build command and output directory are preconfigured in `vercel.json`), then `vercel env add SITE_PASSWORD`. **To publish daily by itself:** `./install-autosync.sh`.
+
+When something is wrong, `npm run doctor` is the first thing to run. It checks Node, dependencies, settings, that the vault still exists, how many pages are marked public, that your courses still match real folders, that the calendar has term dates, whether your API key is reachable, whether the model endpoint answers, and whether the daily publish is ready — and prints the one command that fixes each problem.
+
+<details>
+<summary>Setting it up by hand instead</summary>
+
+`wiki-site.config.json` is a plain file; the wizard just writes it for you.
+
+- `site.title`, `site.baseUrl`, `site.password` (gate on/off), `site.spelling` (`"US"` or `"UK"`)
+- `vault`: absolute path to your vault's `wiki/` directory
+- `calendarPage`: vault-relative path to the calendar (default `shared/academic-calendar.md`)
+- `courses`: one entry per course — `dir` (e.g. `classes/bio10`), `name`, optional `cohort`
+- `provider`: see below
+- optional: `leakMarkers` (extra phrases that must never survive into student pages), `linkRedirects`, `skipReframe`, `schedule.hour`
+
+Then `node sync.mjs` to build. The first run rewrites every public page and costs model credits; later runs only pay for pages that changed.
+
+</details>
 
 ## Model providers
 

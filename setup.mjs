@@ -1,0 +1,412 @@
+#!/usr/bin/env node
+// setup.mjs — the one command that stands up a site: `npm run setup`.
+//
+// It replaces the README's seventeen steps. Everything it can discover, it
+// discovers: it finds candidate vaults on disk, reads the courses out of the
+// one you pick, locates the calendar page, and checks the term dates the date
+// lint depends on. What it cannot know it asks, in plain language, with the
+// answer it would have guessed already filled in.
+//
+// Re-running it is safe: an existing config becomes the set of default
+// answers, so this doubles as "change a setting without hand-editing JSON".
+//
+// Nothing here is required. wiki-site.config.json is a plain file and can
+// still be written by hand; this is the friendly path to the same result.
+
+import { readFile, writeFile, readdir, access } from "node:fs/promises"
+import { join, basename, dirname } from "node:path"
+import { homedir } from "node:os"
+import { spawn, execFileSync } from "node:child_process"
+import {
+  intro,
+  outro,
+  text,
+  select,
+  confirm,
+  multiselect,
+  spinner,
+  note,
+  cancel,
+  isCancel,
+  log,
+} from "@clack/prompts"
+import { parseCalendar } from "./date-check.mjs"
+
+const HERE = import.meta.dirname
+const CONFIG = join(HERE, "wiki-site.config.json")
+const exists = (p) =>
+  access(p).then(
+    () => true,
+    () => false,
+  )
+
+// A cancelled prompt should leave the config untouched, not half-written.
+const need = (value) => {
+  if (isCancel(value)) {
+    cancel("Setup cancelled. Nothing was changed.")
+    process.exit(0)
+  }
+  return value
+}
+
+// ── Discovery ───────────────────────────────────────────────────────────────
+
+// A course vault is a directory holding CLAUDE.md beside a wiki/ folder. Look
+// where people actually keep them rather than making anyone type a path.
+async function findVaults() {
+  const roots = [
+    homedir(),
+    join(homedir(), "Documents"),
+    join(homedir(), "Documents", "Vaults"),
+    join(homedir(), "Documents", "Obsidian"),
+    dirname(HERE),
+  ]
+  const found = new Set()
+  for (const root of roots) {
+    for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue
+      const dir = join(root, entry.name)
+      if ((await exists(join(dir, "wiki"))) && (await exists(join(dir, "CLAUDE.md"))))
+        found.add(join(dir, "wiki"))
+    }
+  }
+  return [...found]
+}
+
+// Courses are wiki/classes/<code>/, and each carries an overview page whose
+// frontmatter title is the course's real name.
+async function findCourses(vault) {
+  const courses = []
+  const classesDir = join(vault, "classes")
+  for (const entry of await readdir(classesDir, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory()) continue
+    const dir = `classes/${entry.name}`
+    const overview = join(classesDir, entry.name, `${entry.name}.md`)
+    let name = entry.name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+    let cohort
+    const fm = await readFile(overview, "utf8").catch(() => "")
+    const t = fm.match(/^title:\s*"?(.+?)"?\s*$/m)
+    if (t) name = t[1]
+    // "A studio course for Grade 10." → "Grade 10"
+    const c = fm.match(/\bfor ([A-Z][^.,\n]{2,30}?)[.,]/)
+    if (c) cohort = c[1]
+    courses.push({ dir, name, ...(cohort ? { cohort } : {}) })
+  }
+  return courses
+}
+
+async function findCalendarPage(vault) {
+  const candidates = [
+    "shared/academic-calendar.md",
+    "shared/school-academic-calendar.md",
+    "calendar.md",
+  ]
+  for (const rel of candidates) if (await exists(join(vault, rel))) return rel
+  return candidates[0]
+}
+
+// ── The wizard ──────────────────────────────────────────────────────────────
+
+intro("Set up your course site")
+
+const [major] = process.versions.node.split(".").map(Number)
+if (major < 22) {
+  cancel(`Node ${process.versions.node} is too old. This needs Node 22 or newer.`)
+  process.exit(1)
+}
+
+const prev = JSON.parse(await readFile(CONFIG, "utf8").catch(() => "{}"))
+const isPlaceholder = !prev.vault || prev.vault.includes("/ABSOLUTE/PATH/")
+if (!isPlaceholder) log.info(`Updating the existing setup for "${prev.site?.title}".`)
+
+// ── Vault ──
+const s = spinner()
+s.start("Looking for your course vault")
+const vaults = await findVaults()
+s.stop(
+  vaults.length
+    ? `Found ${vaults.length} vault${vaults.length === 1 ? "" : "s"}`
+    : "No vault found automatically",
+)
+
+let vault
+if (vaults.length) {
+  vault = need(
+    await select({
+      message: "Which vault is this site for?",
+      initialValue: vaults.includes(prev.vault) ? prev.vault : vaults[0],
+      options: [
+        ...vaults.map((v) => ({ value: v, label: basename(dirname(v)), hint: v })),
+        { value: "__other__", label: "Somewhere else…" },
+      ],
+    }),
+  )
+}
+if (!vault || vault === "__other__") {
+  vault = need(
+    await text({
+      message: "Path to the vault's wiki folder",
+      placeholder: join(homedir(), "Documents", "MyCourses", "wiki"),
+      initialValue: isPlaceholder ? "" : prev.vault,
+      validate: (v) => {
+        if (!v?.trim()) return "Required."
+        if (!v.startsWith("/")) return "Needs to be a full path, starting with /"
+      },
+    }),
+  )
+}
+if (!(await exists(vault))) {
+  cancel(`No folder at ${vault}. Create the vault first with the course-wiki-setup skill.`)
+  process.exit(1)
+}
+
+// ── Courses ──
+s.start("Reading your courses")
+const courses = await findCourses(vault)
+s.stop(`Found ${courses.length} course${courses.length === 1 ? "" : "s"}`)
+
+let chosen = courses
+if (courses.length) {
+  const prevDirs = new Set((prev.courses ?? []).map((c) => c.dir))
+  const picked = need(
+    await multiselect({
+      message: "Which courses does this site publish?",
+      options: courses.map((c) => ({
+        value: c.dir,
+        label: c.name,
+        hint: c.cohort ?? c.dir,
+      })),
+      initialValues: prevDirs.size
+        ? courses.filter((c) => prevDirs.has(c.dir)).map((c) => c.dir)
+        : courses.map((c) => c.dir),
+      required: false,
+    }),
+  )
+  chosen = courses.filter((c) => picked.includes(c.dir))
+} else {
+  log.warn("No wiki/classes/<course>/ folders yet. You can add courses to the config later.")
+}
+
+// ── Site ──
+const title = need(
+  await text({
+    message: "What should the site be called?",
+    placeholder: "Ms Okafor's Courses",
+    initialValue: prev.site?.title && !isPlaceholder ? prev.site.title : "",
+    validate: (v) => (v?.trim() ? undefined : "Required."),
+  }),
+)
+
+const baseUrl = need(
+  await text({
+    message: "Site address (leave as-is if you do not have one yet)",
+    initialValue: prev.site?.baseUrl && !isPlaceholder ? prev.site.baseUrl : "example.vercel.app",
+    validate: (v) => {
+      if (!v?.trim()) return "Required. Your host will give you one."
+      if (/^https?:\/\//.test(v)) return "Just the domain, without https://"
+    },
+  }),
+)
+
+const spelling = need(
+  await select({
+    message: "Spelling in student-facing pages",
+    initialValue: prev.site?.spelling ?? "US",
+    options: [
+      { value: "US", label: "US English", hint: "color, analyze, catalog" },
+      { value: "UK", label: "UK English", hint: "colour, analyse, catalogue" },
+    ],
+  }),
+)
+
+const password = need(
+  await confirm({
+    message: "Require a password to view the site?",
+    initialValue: prev.site?.password ?? true,
+  }),
+)
+if (!password)
+  log.warn(
+    "The site will be public to anyone with the link. Publish nothing you would not put on a noticeboard.",
+  )
+
+// ── Provider ──
+const kind = need(
+  await select({
+    message: "Which AI writes the student versions of your pages?",
+    initialValue: prev.provider?.kind ?? "anthropic",
+    options: [
+      { value: "anthropic", label: "Claude", hint: "recommended; needs an Anthropic API key" },
+      {
+        value: "openai-compatible",
+        label: "Something else",
+        hint: "OpenAI, your school's server, or a local model",
+      },
+    ],
+  }),
+)
+
+const provider = { kind }
+if (kind === "anthropic") {
+  provider.model = need(
+    await text({
+      message: "Claude model",
+      initialValue: prev.provider?.model ?? "claude-opus-4-8",
+      validate: (v) => (v?.trim() ? undefined : "Required."),
+    }),
+  )
+  provider.apiKeyEnv = "ANTHROPIC_API_KEY"
+} else {
+  provider.baseUrl = need(
+    await text({
+      message: "Server address, up to and including /v1",
+      placeholder: "http://localhost:11434/v1",
+      initialValue: prev.provider?.baseUrl ?? "",
+      validate: (v) =>
+        /^https?:\/\//.test(v ?? "") ? undefined : "Needs to start with http:// or https://",
+    }),
+  )
+  provider.model = need(
+    await text({
+      message: "Model name",
+      initialValue: prev.provider?.model ?? "",
+      validate: (v) => (v?.trim() ? undefined : "Required."),
+    }),
+  )
+  provider.apiKeyEnv = prev.provider?.apiKeyEnv ?? "REFRAME_API_KEY"
+}
+
+// ── Write the config ──
+const calendarPage = await findCalendarPage(vault)
+const config = {
+  site: { title, baseUrl, password, spelling },
+  vault,
+  calendarPage,
+  courses: chosen,
+  schedule: { hour: prev.schedule?.hour ?? 18 },
+  provider,
+  leakMarkers: prev.leakMarkers ?? [],
+  linkRedirects: prev.linkRedirects ?? {},
+  skipReframe: prev.skipReframe ?? [],
+}
+await writeFile(CONFIG, JSON.stringify(config, null, 2) + "\n")
+log.success(`Saved wiki-site.config.json`)
+
+// ── The calendar the date lint depends on ──
+const cal = parseCalendar(await readFile(join(vault, calendarPage), "utf8").catch(() => ""))
+if (cal.termStart && cal.termEnd) {
+  log.info(
+    `Term runs ${cal.termStart} to ${cal.termEnd}, ${cal.holidays.length} holiday period(s) recorded.`,
+  )
+} else {
+  log.warn(
+    `${calendarPage} has no term_start/term_end yet. Dated pages will not publish until it does:\n` +
+      `  that is the check that stops a wrong date reaching students.`,
+  )
+}
+
+// ── The API key ──
+const keyEnv = provider.apiKeyEnv
+let haveKey = Boolean(process.env[keyEnv])
+if (!haveKey && process.platform === "darwin") {
+  try {
+    execFileSync("security", ["find-generic-password", "-s", keyEnv, "-w"], { stdio: "ignore" })
+    haveKey = true
+    log.success(`Found ${keyEnv} in your Keychain.`)
+  } catch {
+    /* not stored yet */
+  }
+}
+if (!haveKey) {
+  const store = need(
+    await confirm({
+      message: `Save your ${kind === "anthropic" ? "Anthropic" : "provider"} API key now?`,
+      initialValue: true,
+    }),
+  )
+  if (store) {
+    const key = need(
+      await text({
+        message: `Paste the key (it is stored in ${process.platform === "darwin" ? "your Keychain" : "a local .env"}, never in this repo)`,
+        validate: (v) => (v?.trim() ? undefined : "Required, or choose no."),
+      }),
+    )
+    if (process.platform === "darwin") {
+      execFileSync("security", [
+        "add-generic-password",
+        "-U",
+        "-a",
+        process.env.USER ?? "",
+        "-s",
+        keyEnv,
+        "-w",
+        key.trim(),
+      ])
+      log.success(`Stored ${keyEnv} in your Keychain.`)
+    } else {
+      await writeFile(join(HERE, ".env"), `${keyEnv}=${key.trim()}\n`)
+      log.success(`Wrote .env (already gitignored).`)
+    }
+    process.env[keyEnv] = key.trim()
+    haveKey = true
+  }
+}
+
+// ── First sync ──
+const runNow = need(
+  await confirm({
+    message: haveKey
+      ? "Build the site now? (this is the run that costs AI credits)"
+      : "Build the site now without the AI rewrite? (pages publish in your planning voice)",
+    initialValue: true,
+  }),
+)
+
+if (runNow) {
+  if (!haveKey) process.env.REFRAME = "off"
+  if (process.platform === "darwin" && !process.env[keyEnv]) {
+    try {
+      process.env[keyEnv] = execFileSync(
+        "security",
+        ["find-generic-password", "-s", keyEnv, "-w"],
+        {
+          encoding: "utf8",
+        },
+      ).trim()
+    } catch {
+      /* handled above */
+    }
+  }
+  const code = await new Promise((res) =>
+    spawn(process.execPath, [join(HERE, "sync.mjs")], { stdio: "inherit", cwd: HERE }).on(
+      "close",
+      res,
+    ),
+  )
+  if (code !== 0) {
+    note(
+      "Nothing was published, which is the pipeline working: it refuses to\n" +
+        "publish pages whose dates it cannot verify. Fix the dates it listed\n" +
+        "in your vault, then run:  npm run setup\n\n" +
+        "Or diagnose everything at once with:  npm run doctor",
+      "The build stopped",
+    )
+    outro("Setup saved; the build needs another pass.")
+    process.exit(0)
+  }
+}
+
+note(
+  [
+    "Preview it:      npm start",
+    "Rebuild later:   node sync.mjs",
+    "Check the setup: npm run doctor",
+    "Publish daily:   ./install-autosync.sh",
+    "",
+    "Nothing reaches students until a page says `publish: public`",
+    "in your vault, and you are the only one who writes that.",
+  ].join("\n"),
+  "What next",
+)
+
+outro(`"${title}" is set up.`)
