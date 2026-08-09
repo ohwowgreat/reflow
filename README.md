@@ -62,17 +62,29 @@ The cache keys on the provider, so switching models re-rewrites every page once 
 - `hero: img/<file>` (+ optional `hero_alt`, `hero_caption`) — a full-width image plate from `quartz/static/img/` above the page. Only use images you hold the rights to publish.
 - The academic calendar page (config `calendarPage`, default `shared/academic-calendar.md`) carries `term_start`, `term_end`, `holidays` in its frontmatter — the date lint's authority.
 
-## Verifying an install (the negative tests)
+## Verifying an install
 
-Run these once after setup; every one should hold:
+### The automated half
 
-1. A page **without** `publish: public` never appears in `content/`.
-2. A planted teacher-voice phrase (e.g. "this vault") in a public page trips the reframe tripwire: ⚠ in the output, publish blocked by auto-sync.
-3. A planted wrong date ("Wed" on a Thursday, or a date outside the term) makes `node sync.mjs` exit 1 before writing anything.
-4. Running `node sync.mjs` twice in a row with no vault changes is a byte-identical no-op (all pages from cache).
-5. `npx quartz build` succeeds and the local preview serves.
-6. With the gate on and no `SITE_PASSWORD`, the deployed site returns 503, not content.
-7. A page listed in `skipReframe` still gets the leak tripwires run over it: planting "this vault" in one produces a ⚠, because "already in student voice" is a claim the engine verifies rather than trusts.
+```bash
+npm test
+```
+
+`filter.test.mjs` asserts the safety properties directly against `filter.mjs`, `reframe.mjs`, and `date-check.mjs`: the allowlist rejects every near-miss of `publish: public`, the teacher-notes strip truncates to end of file even when the section is misplaced, links to withheld pages never survive, internal frontmatter keys never ship, the leak tripwires fire on teacher voice and stay quiet on ordinary student prose, and the date lint catches wrong weekdays, out-of-term dates, and holidays.
+
+**Treat a red test as a publish blocker, not a style nit.** Each one stands for something a teacher is trusting the pipeline with, so a failure means something that should have stayed on their machine is about to reach students.
+
+The suite is mutation-checked: deliberately loosening the allowlist, stopping the teacher-notes strip at the next heading, dropping the holiday check, or letting withheld links survive each turns it red.
+
+### The manual half
+
+These need a real vault and a real deploy, so run them once after setup:
+
+1. Running `node sync.mjs` twice with no vault changes is a byte-identical no-op (all pages from cache, no model spend).
+2. `npx quartz build` succeeds and the local preview serves.
+3. With the gate on and no `SITE_PASSWORD`, the deployed site returns 503, not content.
+4. A page in `skipReframe` still gets the tripwires: plant "this vault" in one and confirm the ⚠, because "already in student voice" is a claim the engine verifies rather than trusts.
+5. Read the `content/` diff of your first real sync before pushing. The diff is the last line of defense and the only one that catches a page that is safe but wrong.
 
 ## What this template deliberately does not do
 

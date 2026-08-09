@@ -30,6 +30,16 @@ import { readFile, writeFile, mkdir, rm, readdir } from "node:fs/promises"
 import { join, relative, dirname } from "node:path"
 import { loadConfig } from "./config.mjs"
 import { reframeAll, leakProblems } from "./reframe.mjs"
+import {
+  isPublic,
+  stripTeacherNotes,
+  splitPractice,
+  practiceDetails,
+  derefDropped,
+  cleanFrontmatter,
+  aliasBareLinks,
+  heroFigure,
+} from "./filter.mjs"
 import { loadCalendar, checkPublishedDates } from "./date-check.mjs"
 
 const cfg = await loadConfig()
@@ -48,125 +58,6 @@ async function walk(dir) {
     else if (entry.name.endsWith(".md")) out.push(full)
   }
   return out
-}
-
-// The allowlist test. Deliberately strict: exactly `publish: public` (quotes
-// tolerated), nothing else. A typo fails safe.
-const isPublic = (frontmatter) => /^publish:\s*["']?public["']?\s*$/m.test(frontmatter)
-
-// The reserved teacher-only tail. Everything from the first `## Teacher notes`
-// heading to the END OF FILE is removed — structural truncation, not section
-// parsing, so content below it can never survive, even under later headings
-// (which are themselves a schema violation worth flagging; the failure mode is
-// over-stripping, never leaking).
-function stripTeacherNotes(rel, body) {
-  const m = body.match(/^##[ \t]+teacher notes\b.*$/im)
-  if (!m) return { body, stripped: false }
-  const tail = body.slice(m.index + m[0].length)
-  if (/^##[ \t]/m.test(tail))
-    console.log(
-      `teacher-notes: ${rel} has headings after ## Teacher notes — all removed (the section must be last)`,
-    )
-  return { body: body.slice(0, m.index).trimEnd() + "\n", stripped: true }
-}
-
-// A vault-authored "## Practice" H2 on lesson pages — self-check quizzes —
-// travels around the model, not through it: answer keys must survive verbatim,
-// and a quiz edit must not invalidate the page's cached rewrite (the cache
-// hashes only the body the model sees). Split out in phase 1, re-appended
-// transformed in phase 4.
-function splitPractice(body) {
-  const m = body.match(/^## Practice\s*$[\s\S]*?(?=^## |(?![\s\S]))/m)
-  if (!m) return { body, practice: "" }
-  const rest =
-    (body.slice(0, m.index) + body.slice(m.index + m[0].length))
-      .replace(/\n{3,}/g, "\n\n")
-      .trimEnd() + "\n"
-  return { body: rest, practice: m[0].trimEnd() + "\n" }
-}
-
-// "> **Answer:** …" blockquotes become tap-to-reveal answers: details/summary
-// only, which survives the static Quartz build with no script. The blank lines
-// inside the block are load-bearing — the opening <details> tag's HTML block
-// ends at the first blank line, so the answer text after it is parsed as
-// markdown rather than shipping as literal text inside raw HTML.
-function practiceDetails(md) {
-  return md.replace(/(?:^> .*(?:\n|$))+/gm, (block) => {
-    const inner = block.replace(/^> ?/gm, "")
-    const m = inner.match(/^\*\*Answer:\*\*\s*([\s\S]*)$/)
-    if (!m) return block
-    return `<details class="reveal"><summary>Show answer</summary>\n\n${m[1].trimEnd()}\n\n</details>\n`
-  })
-}
-
-// Links to withheld pages are retargeted (if a redirect is configured) or
-// become plain text, so the site has no dead ends. Handles [[path]],
-// [[path|alias]] and the [[path\|alias]] form used inside tables.
-function derefDropped(text, publishedTargets) {
-  return text.replace(/\[\[([^\]|]+?)(?:(\\?\|)([^\]]*?))?\]\]/g, (match, target, pipe, alias) => {
-    const clean = target.split("#")[0].trim()
-    if (publishedTargets.has(clean)) return match
-    const label = alias ?? clean.split("/").pop().replace(/-/g, " ")
-    const redirect = cfg.linkRedirects[clean]
-    if (redirect && publishedTargets.has(redirect)) return `[[${redirect}${pipe ?? "|"}${label}]]`
-    return label
-  })
-}
-
-// Drop `sources:` (raw/ paths are internal), `tags:` (vault taxonomy), the
-// `publish:` key itself, and the hero keys (rendered, not shipped); prune
-// `related:` of withheld pages. `last_updated` becomes `modified`, which
-// Quartz reads — content/ is regenerated every run, so mtimes are meaningless.
-function cleanFrontmatter(fm, publishedTargets) {
-  const lines = fm.split("\n")
-  const kept = []
-  let inSources = false
-  for (const line of lines) {
-    if (/^(tags|publish|hero|hero_alt|hero_caption):/.test(line)) continue
-    if (/^sources:/.test(line)) {
-      inSources = true
-      continue
-    }
-    if (inSources) {
-      if (/^\s+-\s/.test(line)) continue
-      inSources = false
-    }
-    const relatedEntry = line.match(/^\s+-\s+"\[\[([^\]|]+?)(?:\|[^\]]*)?\]\]"\s*$/)
-    if (relatedEntry && !publishedTargets.has(relatedEntry[1].split("#")[0].trim())) continue
-    kept.push(line.replace(/^last_updated:/, "modified:"))
-  }
-  return kept.join("\n")
-}
-
-// Bare full-path wikilinks render as their slug ("academic-calendar"); alias
-// them with the target's title so prose reads like prose. Table rows are
-// skipped — a raw "|" inside a cell would break the row, and links there
-// already use the [[path\|alias]] form.
-function aliasBareLinks(body, titles) {
-  return body
-    .split("\n")
-    .map((line) => {
-      if (line.includes("|")) return line
-      return line.replace(/\[\[([^\]|#\\]+)\]\]/g, (match, target) => {
-        const title = titles.get(target.trim())
-        return title ? `[[${target.trim()}|${title}]]` : match
-      })
-    })
-    .join("\n")
-}
-
-// Optional per-page artwork: frontmatter `hero: img/<file>` names an image
-// under quartz/static/, injected as a full-width plate above the body.
-// Depth-relative path, so the site still works served from a subpath.
-function heroFigure(hero, alt, caption, depth) {
-  const prefix = "../".repeat(depth)
-  const cap = caption ? `  <figcaption>${caption}</figcaption>\n` : ""
-  return (
-    `<figure class="plate plate--hero">\n` +
-    `  <img src="${prefix}static/${hero}" alt="${alt}" loading="lazy" />\n` +
-    cap +
-    `</figure>\n\n`
-  )
 }
 
 // ── Phase 1: deterministic filter ───────────────────────────────────────────
@@ -198,11 +89,17 @@ for (const { rel, raw, fm, fmLen } of published) {
   const heroAlt = fm.match(/^hero_alt:\s*"?(.+?)"?\s*$/m)?.[1]
   const heroCaption = fm.match(/^hero_caption:\s*"?(.+?)"?\s*$/m)?.[1]
 
-  const tn = stripTeacherNotes(rel, body)
+  const tn = stripTeacherNotes(body)
   body = tn.body
   if (tn.stripped) strippedCount++
+  // The section must be last; anything under a later heading was removed with
+  // it. Say so, because the vault page is what needs fixing.
+  if (tn.headingsAfter)
+    console.log(
+      `teacher-notes: ${rel} has headings after ## Teacher notes — all removed (the section must be last)`,
+    )
 
-  body = derefDropped(body, publishedTargets)
+  body = derefDropped(body, publishedTargets, cfg.linkRedirects)
   body = body.replace(/\n{3,}/g, "\n\n").trimEnd() + "\n"
 
   // After every deterministic clean, so the practice text got the same
