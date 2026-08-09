@@ -72,6 +72,7 @@ Run these once after setup; every one should hold:
 4. Running `node sync.mjs` twice in a row with no vault changes is a byte-identical no-op (all pages from cache).
 5. `npx quartz build` succeeds and the local preview serves.
 6. With the gate on and no `SITE_PASSWORD`, the deployed site returns 503, not content.
+7. A page listed in `skipReframe` still gets the leak tripwires run over it: planting "this vault" in one produces a ⚠, because "already in student voice" is a claim the engine verifies rather than trusts.
 
 ## What this template deliberately does not do
 
