@@ -1,0 +1,126 @@
+// providers.mjs — the model transport behind reframe.mjs.
+//
+// Two adapters, one call shape: (system, user) => rewritten text. "anthropic"
+// speaks the Claude API through the official SDK; "openai-compatible" speaks
+// the /chat/completions dialect, which covers OpenAI itself, school-hosted
+// gateways, Ollama, LM Studio, and any other local or self-hosted server —
+// one config surface for all of them.
+//
+// Errors are classified, not swallowed: a ProviderError with fatal=true means
+// every remaining page would fail the same way (bad credentials, unreachable
+// endpoint), so the sync aborts before touching content/. Non-fatal errors are
+// page-level: reframe.mjs publishes that page unreframed with a warning.
+
+import Anthropic from "@anthropic-ai/sdk"
+
+export class ProviderError extends Error {
+  constructor(message, { fatal = false } = {}) {
+    super(message)
+    this.name = "ProviderError"
+    this.fatal = fatal
+  }
+}
+
+// Part of the reframe cache key: two providers serving a model with the same
+// name must not share cache entries.
+export const providerId = (p) => [p.kind, p.baseUrl ?? "", p.model].join("|")
+
+export function makeCaller(provider) {
+  if (provider.kind === "anthropic") return anthropicCaller(provider)
+  if (provider.kind === "openai-compatible") return openaiCaller(provider)
+  throw new ProviderError(`unknown provider kind "${provider.kind}"`, { fatal: true })
+}
+
+function anthropicCaller(provider) {
+  const key = process.env[provider.apiKeyEnv]
+  let client
+  try {
+    // With no explicit key the SDK still resolves ANTHROPIC_API_KEY,
+    // ANTHROPIC_AUTH_TOKEN, or an `ant auth login` profile on its own.
+    client = key ? new Anthropic({ apiKey: key }) : new Anthropic()
+  } catch (err) {
+    throw new ProviderError(
+      `no Claude API credentials found. Set ${provider.apiKeyEnv} (or run \`ant auth login\`), ` +
+        `or run REFRAME=off to publish cached rewrites only. (${err.message})`,
+      { fatal: true },
+    )
+  }
+  return async (system, user) => {
+    let res
+    try {
+      // Streamed because the SDK requires it at this max_tokens; .finalMessage()
+      // returns the same Message shape create() does. No thinking parameter: the
+      // rewrite is mechanical enough not to need it, and omitting it keeps every
+      // Claude model usable behind one code path.
+      res = await client.messages
+        .stream({
+          model: provider.model,
+          max_tokens: provider.maxTokens ?? 32000,
+          system,
+          messages: [{ role: "user", content: user }],
+        })
+        .finalMessage()
+    } catch (err) {
+      const fatal =
+        err instanceof Anthropic.AuthenticationError ||
+        err instanceof Anthropic.PermissionDeniedError ||
+        !(err instanceof Anthropic.APIError)
+      throw new ProviderError(err.message, { fatal })
+    }
+    if (res.stop_reason === "refusal")
+      throw new ProviderError(`model refused (${res.stop_details?.category ?? "no category"})`)
+    if (res.stop_reason === "max_tokens") throw new ProviderError("rewrite hit max_tokens")
+    return res.content
+      .filter((b) => b.type === "text")
+      .map((b) => b.text)
+      .join("")
+  }
+}
+
+function openaiCaller(provider) {
+  const key = process.env[provider.apiKeyEnv]
+  const url = provider.baseUrl.replace(/\/+$/, "") + "/chat/completions"
+  return async (system, user) => {
+    let res
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          // Local servers (Ollama, LM Studio) need no key; send the header only
+          // when one is configured.
+          ...(key ? { authorization: `Bearer ${key}` } : {}),
+        },
+        body: JSON.stringify({
+          model: provider.model,
+          max_tokens: provider.maxTokens ?? 16000,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+        }),
+      })
+    } catch (err) {
+      // Unreachable endpoint: every page would fail identically — abort the run.
+      throw new ProviderError(
+        `cannot reach ${url} (${err.cause?.code ?? err.message}). Is the server running?`,
+        { fatal: true },
+      )
+    }
+    if (res.status === 401 || res.status === 403)
+      throw new ProviderError(
+        `${url} rejected the credentials (HTTP ${res.status}) — check ${provider.apiKeyEnv}`,
+        { fatal: true },
+      )
+    if (!res.ok)
+      throw new ProviderError(
+        `${url} returned HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`,
+      )
+    const data = await res.json()
+    const choice = data.choices?.[0]
+    if (choice?.finish_reason === "length") throw new ProviderError("rewrite hit max_tokens")
+    const text = choice?.message?.content
+    if (typeof text !== "string" || !text.trim()) throw new ProviderError("empty completion")
+    return text
+  }
+}

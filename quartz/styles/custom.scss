@@ -1,0 +1,677 @@
+@use "./base.scss";
+@use "./variables.scss" as *;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Courses — student-facing course site
+//
+// Design intent: a gallery wall, not a filing cabinet. Warm paper ground, high
+// contrast ink, one burnt-sienna accent, and artwork given room to carry the
+// page. Body copy is set for sustained reading; the many schedule tables are
+// treated as editorial data rather than spreadsheet output.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ── Reading rhythm ───────────────────────────────────────────────────────────
+
+article {
+  font-size: 1.0625rem;
+  line-height: 1.72;
+  letter-spacing: -0.002em;
+
+  p,
+  li {
+    text-wrap: pretty;
+  }
+
+  // Prose sits at a comfortable measure. Tables, figures and the landing grid
+  // are left full-width — they need the whole column.
+  > p,
+  > ul,
+  > ol,
+  > blockquote {
+    max-width: 68ch;
+  }
+}
+
+// ── Headings ─────────────────────────────────────────────────────────────────
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--headerFont);
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+
+.page > #quartz-body article {
+  > h1 {
+    font-size: clamp(2.1rem, 1.5rem + 2.2vw, 3rem);
+    font-weight: 600;
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+    margin: 0 0 0.6rem;
+  }
+
+  > h2 {
+    font-size: 1.55rem;
+    font-weight: 600;
+    line-height: 1.2;
+    margin: 3.2rem 0 0.9rem;
+    padding-bottom: 0.45rem;
+    border-bottom: 1px solid var(--lightgray);
+  }
+
+  > h3 {
+    font-size: 1.2rem;
+    font-weight: 600;
+    margin: 2.2rem 0 0.6rem;
+  }
+
+  > h4 {
+    font-size: 1.02rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    margin: 1.8rem 0 0.4rem;
+  }
+}
+
+// ── Artwork plates ───────────────────────────────────────────────────────────
+
+.plate {
+  margin: 0 0 2.6rem;
+
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 3px;
+    background: var(--lightgray);
+  }
+
+  figcaption {
+    margin-top: 0.7rem;
+    font-size: 0.79rem;
+    line-height: 1.45;
+    color: var(--gray);
+    letter-spacing: 0.012em;
+
+    em {
+      font-style: italic;
+      color: var(--darkgray);
+    }
+  }
+}
+
+// Two or three plates side by side (lesson-page exemplar rows). Single column
+// on narrow screens; captions stay under their own image.
+.plate-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1.4rem;
+  align-items: start;
+  margin: 0 0 2.6rem;
+
+  .plate {
+    margin: 0;
+  }
+}
+
+// The Image-library page: one masonry wall of every plate. Columns keep each
+// work at its own aspect ratio (no cropping), captions stay with their image.
+.gallery {
+  columns: 240px;
+  column-gap: 1.4rem;
+  margin: 1.5rem 0 2.6rem;
+
+  .plate {
+    margin: 0 0 1.6rem;
+    break-inside: avoid;
+  }
+}
+
+// ── Landing page ─────────────────────────────────────────────────────────────
+
+// The landing page's own kicker. It cannot use .breadcrumb-container like every other
+// page: quartz.layout.ts renders no crumbs on `index` (there is nothing above home), so
+// site-home.md carries the line itself and it is styled to match.
+.kicker {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--gray);
+  margin: 0 0 0.5rem;
+}
+
+.lede {
+  font-size: 1.22rem;
+  line-height: 1.6;
+  color: var(--darkgray);
+  max-width: 60ch;
+  margin: 0 0 1.8rem;
+  text-wrap: pretty;
+}
+
+.course-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 1.6rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.course-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--lightgray);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--light);
+  transition:
+    border-color 0.18s ease,
+    transform 0.18s ease;
+
+  &:hover {
+    border-color: var(--tertiary);
+    transform: translateY(-2px);
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    background: var(--lightgray);
+  }
+
+  .course-card__body {
+    padding: 0.95rem 1.1rem 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    flex: 1;
+  }
+
+  .course-card__cohort {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--gray);
+    font-weight: 600;
+  }
+
+  .course-card__title {
+    font-family: var(--headerFont);
+    font-size: 1.12rem;
+    font-weight: 600;
+    line-height: 1.22;
+    letter-spacing: -0.015em;
+    color: var(--dark);
+
+    a {
+      background: none;
+      border: none;
+      color: inherit;
+      &:hover {
+        color: var(--secondary);
+      }
+    }
+  }
+
+  .course-card__links {
+    margin-top: auto;
+    padding-top: 0.6rem;
+    font-size: 0.83rem;
+    color: var(--gray);
+    line-height: 1.7;
+  }
+}
+
+// ── Tables ───────────────────────────────────────────────────────────────────
+// The vault leans on tables heavily (At a glance, schedules, unit sequences).
+// Vertical rules are dropped in favour of rhythm and one header rule.
+
+article table {
+  width: 100%;
+  margin: 1.4rem 0 2rem;
+  border-collapse: collapse;
+  font-size: 0.925rem;
+  line-height: 1.55;
+}
+
+article th {
+  text-align: left;
+  font-family: var(--bodyFont);
+  font-size: 0.72rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.085em;
+  color: var(--gray);
+  padding: 0 0.9rem 0.55rem 0;
+  border-bottom: 1.5px solid var(--darkgray);
+  white-space: nowrap;
+}
+
+article td {
+  padding: 0.62rem 0.9rem 0.62rem 0;
+  border-bottom: 1px solid var(--lightgray);
+  vertical-align: top;
+
+  &:last-child {
+    padding-right: 0;
+  }
+}
+
+article tbody tr:last-child td {
+  border-bottom: none;
+}
+
+// A headerless key/value table — the At-a-glance idiom, `| | |` — still emits a <thead>
+// of empty cells, and the heavy header rule under it read as a stray divider hanging
+// above the first row. More so once the stat strip above took the dated rows out. No
+// header, no rule.
+article th:empty {
+  border-bottom: none;
+  padding: 0;
+}
+
+// ── Links ────────────────────────────────────────────────────────────────────
+
+article a {
+  color: var(--secondary);
+  text-decoration: none;
+  background: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--secondary) 28%, transparent);
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
+
+  &:hover {
+    border-bottom-color: var(--secondary);
+  }
+
+  &.internal {
+    background: none;
+    padding: 0;
+  }
+}
+
+// ── Semantic colours ─────────────────────────────────────────────────────────
+// Three hues for states rather than identity. Burnt sienna is the site's accent and
+// stays the accent — these appear only as a callout's rule-and-tint, or as the fill of
+// a completed checklist row.
+//
+// Spaced well away from --secondary (hue 8°) so a note is never mistaken for a link:
+// warn 33°, good 152°, info 202°. Deliberately duller than the calendar course palette
+// below — that one has to survive at 10px chip size under white text, these only sit
+// under body copy on paper. Each clears 4.5:1 against its own ground, because a note's
+// rule and its bold lead-in are both drawn in --color.
+//
+// Declared here rather than in quartz.config.ts because ColorScheme (util/theme.ts) is
+// a closed nine-key interface: adding to it means editing four vendored files that
+// conflict on every upstream merge. Same call as the calendar palette below.
+:root {
+  --warn: #8f5410;
+  --good: #356449;
+  --info: #2f5d7a;
+}
+
+:root[saved-theme="dark"] {
+  --warn: #e0a35c;
+  --good: #7fbf8e;
+  --info: #8fb4cf;
+}
+
+// ── Callouts ─────────────────────────────────────────────────────────────────
+
+blockquote.callout {
+  // The bare [data-callout] rule is the fallback for unrecognized types — ofm.ts passes
+  // an unknown name straight through, which is how this vault's own [!key] lands here.
+  // It has the same specificity as the named rules, so source order, not specificity,
+  // is what lets a named type win. Keep it first.
+  &[data-callout] {
+    --color: var(--info);
+  }
+  &[data-callout="note"],
+  &[data-callout="info"],
+  &[data-callout="todo"],
+  &[data-callout="abstract"] {
+    --color: var(--info);
+  }
+  // "important" is folded into "tip" upstream (ofm.ts:72), and every [!important] in
+  // this vault is a rule or a trap, not a hint — so tip is amber here, not green.
+  &[data-callout="tip"],
+  &[data-callout="question"],
+  &[data-callout="warning"],
+  &[data-callout="failure"],
+  &[data-callout="danger"],
+  &[data-callout="bug"] {
+    --color: var(--warn);
+  }
+  &[data-callout="success"] {
+    --color: var(--good);
+  }
+  &[data-callout="key"],
+  &[data-callout="quote"],
+  &[data-callout="example"] {
+    --color: var(--secondary);
+  }
+
+  border-radius: 3px;
+  border: none;
+  border-left: 2.5px solid var(--color, var(--secondary));
+  // The tinted ground is what makes a note read as an aside rather than a quotation.
+  // Mixed from the callout's own --color so it tracks the type, and against
+  // `transparent` rather than a named ground so it composites over whichever paper the
+  // theme is on. This shorthand also displaces callouts.scss's
+  // `background-color: var(--bg)`, whose hard-coded #448aff10 was washing every note
+  // faintly blue — the same value in both themes, which went muddy on the dark ground.
+  background: color-mix(in srgb, var(--color) 8%, transparent);
+  padding: 0.9rem 1.1rem;
+  margin: 1.8rem 0;
+  font-size: 0.97rem;
+
+  .callout-title {
+    font-family: var(--headerFont);
+    letter-spacing: -0.01em;
+    .callout-title-inner {
+      font-weight: 600;
+    }
+  }
+}
+
+// 8% of a mid-tone hue over near-white paper is a visible wash; the same 8% of a pale
+// hue over #171614 is nothing. Dark mode needs roughly double to read as a ground.
+:root[saved-theme="dark"] blockquote.callout {
+  background: color-mix(in srgb, var(--color) 15%, transparent);
+}
+
+// ── Checklists ───────────────────────────────────────────────────────────────
+// A markdown task list is the study guide's checklist: one card per item, with a
+// progress track under it. Persistence and the track are built in checkbox.inline.ts;
+// everything here is shape. None of it applies unless quartz.config.ts passes
+// enableCheckbox: true — without that the inputs stay `disabled` and never get the
+// .checkbox-toggle class these selectors key off.
+
+// Every selector here is prefixed .page, and that is what makes it apply at all:
+// base.scss already styles `.page article li:has(> input[type="checkbox"])` — dropping
+// the list marker and forcing padding-left to 0 — and a bare `article li:has(…)` loses
+// to it. Two classes outrank one class + one element (see the plate styles above).
+.page article ul:has(> li > input.checkbox-toggle) {
+  list-style: none;
+  padding-left: 0;
+  margin: 1.3rem 0 0.5rem;
+}
+
+.page article li:has(> input.checkbox-toggle) {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0 0 0.4rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--lightgray);
+  border-radius: 4px;
+  line-height: 1.5;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--gray) 55%, var(--lightgray));
+  }
+
+  // base.scss hangs the box in the left margin (margin-inline-start: -1.4rem) so it sits
+  // outside a normal list's text block. In a flex card it is a column of its own, so the
+  // hang has to come back off or the tick clips out of the card.
+  > input.checkbox-toggle {
+    flex: 0 0 auto;
+    margin-inline-start: 0;
+    margin-top: 0.3rem;
+  }
+
+  // The text column. The <li> is the flex container, so every child of it becomes a
+  // column — without this wrapper (emitted by insertChecklist in sync.mjs) the sub-line
+  // is a sibling of the label and sits beside it instead of under it.
+  > .ct {
+    flex: 1;
+  }
+}
+
+// Done rows turn green as well as striking through, so a half-finished list reads from
+// across the room rather than only up close.
+.page article li:has(> input.checkbox-toggle:checked) {
+  background: color-mix(in srgb, var(--good) 8%, transparent);
+  border-color: color-mix(in srgb, var(--good) 32%, var(--lightgray));
+}
+
+// The .page prefix is the only reason this beats base.scss, which paints the tick with
+// --secondary. Sienna is the accent for links and headings; a completed row is a state,
+// and it should agree with the fill behind it. Same two-class specificity trick as above,
+// and for the same reason.
+.page article li:has(> input.checkbox-toggle) > input.checkbox-toggle:checked {
+  border-color: var(--good);
+  background-color: var(--good);
+}
+
+// The sub-line under an item ("Open it on a different machine"). base.scss strikes the
+// whole <li> through when checked, and a struck-through "why" is unreadable — but a
+// descendant cannot simply turn a propagated line-through off. inline-block is the lever
+// that works: decorations do not propagate into an atomic inline-level box. The width
+// keeps it on its own line, which display:block would have given for free.
+//
+// The .page article prefix beats base.scss's `li > *`, which zeroes the margin.
+.page article li > .ct .ct-sub {
+  display: inline-block;
+  width: 100%;
+  margin-top: 0.15rem;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--gray);
+  text-decoration: none;
+}
+
+.cl-bar {
+  height: 5px;
+  max-width: 68ch;
+  margin: 0.2rem 0 0.4rem;
+  border-radius: 99px;
+  background: var(--lightgray);
+  overflow: hidden;
+
+  i {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: 99px;
+    background: var(--good);
+    transition: width 0.25s ease;
+  }
+}
+
+.cl-lab {
+  margin: 0 0 2rem;
+  font-size: 0.68rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.085em;
+  color: var(--gray);
+}
+
+// ── Left rail ────────────────────────────────────────────────────────────────
+// The rail now carries title, search, the site nav and the page TOC.
+
+// Desktop: a sticky full-height column. It can get tall (nav + long TOC), so let
+// it scroll internally rather than clip.
+@media all and (min-width: 1200px) {
+  .left.sidebar {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .left .toc {
+    margin-top: 0.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--lightgray);
+  }
+
+  // The right rail is empty (quartz.layout.ts renders nothing there), but the
+  // stock grid still reserves a 320px column for it — squeezing the content to
+  // ~630px while a third of the screen sits blank. Two columns instead, with
+  // the article capped for a comfortable reading measure.
+  .page > #quartz-body {
+    grid-template-columns: $sidePanelWidth auto;
+    grid-template-areas:
+      "grid-sidebar-left grid-header"
+      "grid-sidebar-left grid-center"
+      "grid-sidebar-left grid-footer";
+  }
+  .sidebar.right {
+    display: none;
+  }
+  .page > #quartz-body .center > article {
+    max-width: 780px;
+  }
+}
+
+// Mobile: Quartz lays the left rail out as a horizontal row (title + search form a
+// header bar). Let it wrap, and drop the nav and TOC onto their own full-width rows
+// below that bar instead of being squeezed into it. The nav itself collapses
+// behind its Menu button (SiteNav.css); the TOC hides with it and is revealed by
+// the same button — without this, a phone scrolls three screens of links before
+// any content.
+@media all and (max-width: 800px) {
+  .left.sidebar {
+    flex-wrap: wrap;
+    row-gap: 0.6rem;
+  }
+  .left.sidebar .site-nav,
+  .left.sidebar .toc {
+    width: 100%;
+    flex-basis: 100%;
+  }
+  .site-nav-group {
+    margin-bottom: 0.7rem;
+  }
+  .left.sidebar .toc {
+    display: none;
+  }
+  .left.sidebar .site-nav.open ~ .toc {
+    display: block;
+    padding: 0 0.2rem;
+  }
+}
+
+// ── Chrome ───────────────────────────────────────────────────────────────────
+
+.page-title {
+  font-family: var(--headerFont);
+  font-size: 1.32rem;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+
+  a {
+    background: none;
+  }
+}
+
+// The kicker: the line above the title that says which publication you are in. Tracked
+// uppercase micro-caps — the same instrument as the At-a-glance labels and the table
+// headers, one notch looser because it stands alone rather than heading a column.
+.breadcrumb-container {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--gray);
+  margin: 0 0 1rem;
+
+  a {
+    color: var(--gray);
+    background: none;
+    border: none;
+    &:hover {
+      color: var(--secondary);
+    }
+  }
+}
+
+.toc {
+  font-size: 0.84rem;
+
+  & > button > h3 {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    font-family: var(--bodyFont);
+    font-weight: 650;
+    color: var(--gray);
+  }
+
+  ul li a {
+    color: var(--gray);
+    border: none;
+    background: none;
+    &:hover,
+    &.in-view {
+      color: var(--secondary);
+    }
+  }
+}
+
+footer {
+  margin-top: 4rem;
+  padding-top: 1.4rem;
+  border-top: 1px solid var(--lightgray);
+  font-size: 0.78rem;
+  color: var(--gray);
+
+  ul {
+    display: none;
+  }
+}
+
+// Keep the plates from glaring against a dark ground.
+:root[saved-theme="dark"] {
+  .plate img,
+  .course-card img {
+    filter: brightness(0.9) saturate(0.95);
+  }
+}
+
+// ── Practice reveals ─────────────────────────────────────────────────────────
+// The tap-to-reveal answer blocks in the "## Practice" section of lesson pages
+// (sync.mjs folds "> **Answer:**" quotes into these). details/summary only, so
+// they work in the static build with no script. Summary set in the site's
+// micro-caps instrument, same as the At-a-glance labels.
+
+details.reveal {
+  margin: 0.6rem 0 1.5rem;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+
+  & > summary {
+    cursor: pointer;
+    font-size: 0.7rem;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--gray);
+    user-select: none;
+
+    &:hover {
+      color: var(--secondary);
+    }
+  }
+
+  &[open] > summary {
+    margin-bottom: 0.5rem;
+  }
+
+  & > p:last-child {
+    margin-bottom: 0.35rem;
+  }
+}

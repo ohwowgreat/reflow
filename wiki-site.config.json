@@ -1,0 +1,26 @@
+{
+  "site": {
+    "title": "My Courses",
+    "baseUrl": "courses.example.com",
+    "password": true,
+    "spelling": "US"
+  },
+  "vault": "/ABSOLUTE/PATH/TO/your-vault/wiki",
+  "calendarPage": "shared/academic-calendar.md",
+  "courses": [
+    {
+      "dir": "classes/example-course",
+      "name": "Example Course",
+      "cohort": "Grade 10"
+    }
+  ],
+  "schedule": { "hour": 18 },
+  "provider": {
+    "kind": "anthropic",
+    "model": "claude-opus-4-8",
+    "apiKeyEnv": "ANTHROPIC_API_KEY"
+  },
+  "leakMarkers": [],
+  "linkRedirects": {},
+  "skipReframe": []
+}

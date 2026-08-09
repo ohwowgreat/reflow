@@ -1,0 +1,22 @@
+ul.section-ul {
+  list-style: none;
+  margin-top: 2em;
+  padding-left: 0;
+}
+
+// Single-column rows: PageList renders titles only (no date or tag columns),
+// so the stock three-column grid would squeeze every title into a sliver.
+li.section-li {
+  margin-bottom: 0.4em;
+
+  & > .section {
+    & > .desc > h3 {
+      font-size: 1.05rem;
+      font-weight: 500;
+    }
+
+    & > .desc > h3 > a {
+      background-color: transparent;
+    }
+  }
+}

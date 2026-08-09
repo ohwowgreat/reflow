@@ -1,0 +1,233 @@
+// date-check.mjs — the blocking date lint.
+//
+// Dates in a vault are prose, written wherever a page needs them, so nothing
+// propagates a change — and a model drafting plans can write a confidently
+// wrong date. This lint makes both failures loud before anything publishes.
+// It is BLOCKING: sync.mjs runs it on the filtered, about-to-publish pages and
+// refuses to write content/ while findings exist (DATECHECK=warn downgrades to
+// advisory for a deliberate override).
+//
+// The authority is the vault's academic calendar page (config: calendarPage,
+// default shared/academic-calendar.md), whose frontmatter carries
+// machine-readable `term_start`, `term_end`, and `holidays` (single dates or
+// `YYYY-MM-DD..YYYY-MM-DD` ranges, optionally followed by a label).
+//
+// Three checks, all deterministic:
+//   1. Weekday agreement — "Wed 2026-09-10" when that date is a Thursday is
+//      the classic hallucinated-date signature.
+//   2. Term window — a full or short date outside [term_start, term_end].
+//      Short forms (09-09, "9 Sept") resolve to whichever candidate year puts
+//      them inside the window, so only genuinely out-of-window dates fire.
+//   3. Holidays — a date on a declared no-class day, unless the line is
+//      *about* the break (mentions holiday/break/no class).
+//
+// Blockquote lines are skipped everywhere: quoted sources stay verbatim.
+// Also runs standalone against the whole vault (advisory, teacher-facing):
+//   node date-check.mjs            # uses wiki-site.config.json
+//   node date-check.mjs <wiki-dir> [calendar-rel]
+
+import { readdir, readFile } from "node:fs/promises"
+import { join, relative } from "node:path"
+
+const MONTHS = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+}
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const DAY_NUM = {
+  sun: 0,
+  mon: 1,
+  tue: 2,
+  tues: 2,
+  wed: 3,
+  thu: 4,
+  thur: 4,
+  thurs: 4,
+  fri: 5,
+  sat: 6,
+}
+
+// ── Calendar authority ──────────────────────────────────────────────────────
+
+// Parse term_start / term_end / holidays out of the calendar page's
+// frontmatter. Returns { termStart, termEnd, holidays: [{from,to,label}] };
+// termStart/termEnd are null when missing or TBC.
+export function parseCalendar(text) {
+  const fm = text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ""
+  const date = (key) =>
+    fm.match(new RegExp(`^${key}:\\s*"?(\\d{4}-\\d\\d-\\d\\d)"?\\s*$`, "m"))?.[1] ?? null
+  const holidays = []
+  const block = fm.match(/^holidays:\s*\n((?:\s+-\s+.*\n?)*)/m)?.[1] ?? ""
+  for (const line of block.split("\n")) {
+    const item = line.match(/^\s+-\s+["']?(.*?)["']?\s*$/)?.[1]
+    if (!item) continue
+    const m = item.match(/^(\d{4}-\d\d-\d\d)(?:\.\.(\d{4}-\d\d-\d\d))?(?:\s+(.*))?$/)
+    if (m) holidays.push({ from: m[1], to: m[2] ?? m[1], label: m[3] ?? "holiday" })
+  }
+  return { termStart: date("term_start"), termEnd: date("term_end"), holidays }
+}
+
+export async function loadCalendar(vaultWiki, calendarRel) {
+  try {
+    return parseCalendar(await readFile(join(vaultWiki, calendarRel), "utf8"))
+  } catch {
+    return { termStart: null, termEnd: null, holidays: [] }
+  }
+}
+
+// ── Date extraction ─────────────────────────────────────────────────────────
+
+const pad = (n) => String(n).padStart(2, "0")
+const valid = (y, m, d) => {
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+}
+const weekdayOf = (iso) => new Date(iso + "T00:00:00Z").getUTCDay()
+
+// For short forms (month + day, no year): the candidate year that lands inside
+// the term window wins; otherwise the year nearest the window. Only genuinely
+// out-of-window short dates ever produce a window finding.
+function resolveYear(m, d, cal) {
+  const y0 = cal.termStart ? +cal.termStart.slice(0, 4) : new Date().getUTCFullYear()
+  const candidates = [y0, y0 + 1, y0 - 1].filter((y) => valid(y, m, d))
+  if (!candidates.length) return null
+  if (cal.termStart && cal.termEnd) {
+    for (const y of candidates) {
+      const iso = `${y}-${pad(m)}-${pad(d)}`
+      if (iso >= cal.termStart && iso <= cal.termEnd) return y
+    }
+  }
+  return candidates[0]
+}
+
+// All dates in a line as {iso, index}.
+export function datesIn(line, cal) {
+  const found = []
+  const seen = (y, m, d, index) => {
+    if (y == null || m < 1 || m > 12 || d < 1 || d > 31 || !valid(y, m, d)) return
+    found.push({ iso: `${y}-${pad(m)}-${pad(d)}`, index })
+  }
+  let m
+  const iso = /\b(20\d\d)-(\d\d)-(\d\d)\b/g
+  while ((m = iso.exec(line))) seen(+m[1], +m[2], +m[3], m.index)
+  const short = /(?<!20\d\d-)(?<!\d)(\d\d)-(\d\d)\b(?!-)/g
+  while ((m = short.exec(line))) seen(resolveYear(+m[1], +m[2], cal), +m[1], +m[2], m.index)
+  const dayMon = /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b/gi
+  while ((m = dayMon.exec(line))) {
+    const mo = MONTHS[m[2].toLowerCase()]
+    seen(resolveYear(mo, +m[1], cal), mo, +m[1], m.index)
+  }
+  const monDay = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec) (\d{1,2})\b(?!,? 20\d\d)/gi
+  while ((m = monDay.exec(line))) {
+    const mo = MONTHS[m[1].toLowerCase()]
+    seen(resolveYear(mo, +m[2], cal), mo, +m[2], m.index)
+  }
+  return found
+}
+
+// A weekday token directly before the date ("Wed 2026-09-09", "Tuesday, 09-09").
+function namedWeekdayBefore(line, index) {
+  const before = line.slice(Math.max(0, index - 14), index)
+  const m = before.match(/\b(Sun|Mon|Tues?|Wed(?:nes)?|Thur?s?|Fri|Sat(?:ur)?)(?:day)?\b[.,]?\s*$/i)
+  return m ? DAY_NUM[m[1].toLowerCase().slice(0, 3)] : null
+}
+
+// Lines that are *about* a break may legitimately carry its dates.
+const HOLIDAY_CONTEXT = /holiday|break|no class|no-class|no lesson|closed|day off/i
+
+// ── The check ───────────────────────────────────────────────────────────────
+
+// One page body against the calendar. Returns human-readable findings.
+export function checkPageDates(rel, body, cal) {
+  const findings = []
+  const seenFindings = new Set()
+  const add = (f) => {
+    if (!seenFindings.has(f)) {
+      seenFindings.add(f)
+      findings.push(f)
+    }
+  }
+  let dated = false
+  for (const line of body.split("\n")) {
+    if (/^\s*>/.test(line)) continue // quoted sources stay verbatim
+    const dates = datesIn(line, cal)
+    if (dates.length) dated = true
+    for (const d of dates) {
+      const clip = line.trim().slice(0, 60)
+      const named = namedWeekdayBefore(line, d.index)
+      if (named != null && named !== weekdayOf(d.iso))
+        add(
+          `date check: ${rel} — "${clip}" says ${DAYS[named]} but ${d.iso} is a ${DAYS[weekdayOf(d.iso)]}`,
+        )
+      if (cal.termStart && cal.termEnd && (d.iso < cal.termStart || d.iso > cal.termEnd))
+        add(
+          `date check: ${rel} — ${d.iso} is outside the term (${cal.termStart} → ${cal.termEnd}): "${clip}"`,
+        )
+      if (!HOLIDAY_CONTEXT.test(line))
+        for (const h of cal.holidays)
+          if (d.iso >= h.from && d.iso <= h.to)
+            add(
+              `date check: ${rel} — ${d.iso} lands on ${h.label} (${h.from}${h.to !== h.from ? `..${h.to}` : ""}): "${clip}"`,
+            )
+    }
+  }
+  // A dated page with no calendar authority at all cannot be checked — that is
+  // itself a blocking condition for a publish, not something to wave through.
+  if (dated && !(cal.termStart && cal.termEnd))
+    add(
+      `date check: ${rel} carries dates but the calendar page has no term_start/term_end to check them against`,
+    )
+  return findings
+}
+
+// Every published page (array of {rel, body}) against the calendar.
+export function checkPublishedDates(pages, cal) {
+  return pages.flatMap((p) => checkPageDates(p.rel, p.body, cal))
+}
+
+// ── Standalone vault lint (advisory, checks every page) ─────────────────────
+
+async function walk(dir) {
+  const out = []
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...(await walk(full)))
+    else if (entry.name.endsWith(".md")) out.push(full)
+  }
+  return out
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) {
+  let wiki = process.argv[2]
+  let calendarRel = process.argv[3]
+  if (!wiki) {
+    const { loadConfig } = await import("./config.mjs")
+    const cfg = await loadConfig()
+    wiki = cfg.vault
+    calendarRel ??= cfg.calendarPage
+  }
+  calendarRel ??= "shared/academic-calendar.md"
+  const cal = await loadCalendar(wiki, calendarRel)
+  if (!cal.termStart)
+    console.log(`date check: ${calendarRel} has no term_start — window checks off`)
+  let count = 0
+  for (const file of await walk(wiki)) {
+    const rel = relative(wiki, file)
+    if (rel === calendarRel) continue
+    const findings = checkPageDates(rel, await readFile(file, "utf8"), cal)
+    for (const f of findings) console.log(f)
+    count += findings.length
+  }
+  console.log(`date check: ${count} finding(s) across the vault`)
+}
