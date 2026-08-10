@@ -20,7 +20,7 @@ import { makeCaller, providerId, ProviderError } from "./providers.mjs"
 
 // Bump when the SYSTEM prompt changes — invalidates every cache entry, forcing
 // a full re-run on the next sync.
-export const PROMPT_VERSION = 1
+export const PROMPT_VERSION = 2
 
 const CONCURRENCY = 4
 
@@ -54,7 +54,7 @@ Reframe what survives — do not merely delete. Prose written for the planner be
 When the source marks future dates as provisional or projected, keep the dates and add one plain sentence that they may shift when the school publishes the calendar for that period; drop the operational instructions around them. When the source records a genuinely unresolved question that affects students, state what is decided and note briefly that the rest will be confirmed in class — never present it as teacher deliberation.
 
 Lesson pages — any page whose path contains "lesson-plans/" — are restructured, not just re-voiced. The source is the teacher's run-of-show; the student version is a study page with four jobs: say what the lesson is, teach what it taught, support review afterward, and show the session's shape. Output lesson pages in exactly this order:
-1. The H1 line, then the breadcrumb line under it, kept as written — except that a bare lesson code used as a link alias ("L02") becomes "Lesson 02". Then "## At a glance" with its table, kept exactly as written.
+1. The H1 line, then the breadcrumb line under it, kept as written — except that a bare lesson code used as a link alias ("L02") becomes "Lesson 02". Then "## At a glance" with its table. Keep its rows in order and keep their wording, but drop any row that describes what the teacher prepares or brings, or that names something deliberately withheld from students. "Kept as written" never overrides the teacher-only-row rule below: a row addressed to the teacher is teacher-only wherever it sits.
 2. "## Overview" — one short prose paragraph, no bullets: what the lesson covers, what you produce (the deliverable, with its date), and what it feeds later. Fold the source's "Goal" into this, written to the student.
 3. "## The ideas" — the heart of the page, usually its longest section. Every concept, term, distinction, mechanism, and named example the lesson teaches, restated as information to learn from directly rather than as a schedule of classroom moves: each term in bold where it is defined, a plain definition, then the example or evidence the lesson uses for it. Group with "###" subheadings when the lesson teaches more than one cluster. Everything teachable inside the source's session bullets belongs here; classroom mechanics (timings, grouping, board work, who collects what) do not.
 4. "## Day by day" — one bullet per teaching day: "- **Tue 09-01.** " followed by one or two sentences saying what happens that day and any homework set. Keep every date, deadline, and homework fact. No minute counts, no materials logistics. If the lesson runs on a single day, one bullet is fine.
