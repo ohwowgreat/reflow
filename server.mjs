@@ -314,6 +314,32 @@ const server = createServer(async (req, res) => {
   }
 })
 
+// The most likely way to start this app twice is closing the window without
+// stopping the server, so the busy-port case is a normal Tuesday, not an
+// exceptional one. Node's default for it is an unhandled 'error' event and a
+// stack trace, which tells a teacher nothing they can act on.
+server.on("error", async (err) => {
+  if (err.code !== "EADDRINUSE") {
+    console.error(`\n  Could not start: ${err.message}\n`)
+    process.exit(1)
+  }
+  // Is the thing already on the port this same app? If so there is nothing
+  // wrong at all, and the answer is a link rather than an error.
+  const mine = await fetch(`http://127.0.0.1:${PORT}/api/state`)
+    .then((r) => r.ok)
+    .catch(() => false)
+  console.log("")
+  if (mine) {
+    console.log(`  Already running: http://localhost:${PORT}`)
+    console.log(`  Open that link. To restart it instead, quit the other one first.`)
+  } else {
+    console.log(`  Something else is using port ${PORT}.`)
+    console.log(`  Start on a different one:  PORT=4601 npm run app`)
+  }
+  console.log("")
+  process.exit(mine ? 0 : 1)
+})
+
 // Bound to 127.0.0.1, not 0.0.0.0: the app is for the person at this machine,
 // and must not be reachable from the school network.
 server.listen(PORT, "127.0.0.1", () => {
