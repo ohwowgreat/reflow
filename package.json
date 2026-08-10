@@ -22,7 +22,8 @@
     "doctor": "node doctor.mjs",
     "start": "npx quartz build --serve",
     "sync": "node sync.mjs",
-    "pilot": "node pilot.mjs"
+    "pilot": "node pilot.mjs",
+    "app": "node server.mjs"
   },
   "engines": {
     "npm": ">=10.9.2",

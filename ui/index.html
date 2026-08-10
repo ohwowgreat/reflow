@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Course site</title>
+    <style>
+      /* Same palette as the published site, so the tool and the thing it makes
+         feel like one product. */
+      :root {
+        --paper: #fdfcfa;
+        --card: #ffffff;
+        --ink: #1c1a17;
+        --muted: #6b665c;
+        --faint: #a49d92;
+        --line: #e7e2d9;
+        --accent: #8a3324;
+        --accent-soft: rgba(138, 51, 36, 0.07);
+        --ok: #37743f;
+        --warn: #b5462f;
+        --radius: 10px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #171614;
+          --card: #201e1a;
+          --ink: #efebe3;
+          --muted: #a49e8f;
+          --faint: #726c62;
+          --line: #312d27;
+          --accent: #d99a7c;
+          --accent-soft: rgba(217, 154, 124, 0.1);
+          --ok: #7fb488;
+          --warn: #e88b7d;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          15px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Roboto,
+          Helvetica,
+          sans-serif;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        padding: 18px 26px;
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        flex-wrap: wrap;
+        position: sticky;
+        top: 0;
+        background: var(--paper);
+        z-index: 5;
+      }
+      h1 {
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 20px;
+        margin: 0;
+        font-weight: 600;
+      }
+      .sub {
+        color: var(--faint);
+        font-size: 13px;
+      }
+      nav {
+        margin-left: auto;
+        display: flex;
+        gap: 4px;
+      }
+      nav button {
+        font: inherit;
+        font-size: 14px;
+        border: 1px solid transparent;
+        background: none;
+        color: var(--muted);
+        padding: 6px 13px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+      nav button:hover {
+        color: var(--ink);
+      }
+      nav button.on {
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      main {
+        max-width: 940px;
+        margin: 0 auto;
+        padding: 26px;
+      }
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .grow {
+        flex: 1;
+      }
+
+      /* Status strip */
+      .strip {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 24px;
+      }
+      .stat {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 12px 16px;
+        min-width: 118px;
+      }
+      .stat b {
+        display: block;
+        font-size: 22px;
+        font-family: Georgia, serif;
+        font-weight: 600;
+      }
+      .stat span {
+        font-size: 11.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--faint);
+      }
+
+      /* Cards */
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 16px 18px;
+        margin-bottom: 12px;
+      }
+      .card.live {
+        border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+      }
+      .card h3 {
+        margin: 0 0 3px;
+        font-size: 15.5px;
+        font-weight: 600;
+      }
+      .path {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        color: var(--faint);
+        word-break: break-all;
+      }
+      .tag {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        padding: 2px 8px;
+        border-radius: 20px;
+        border: 1px solid var(--line);
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .tag.live {
+        color: var(--ok);
+        border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+      }
+      .tag.issue {
+        color: var(--warn);
+        border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
+      }
+
+      button.act {
+        font: inherit;
+        font-size: 13.5px;
+        padding: 7px 15px;
+        border-radius: 7px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--ink);
+        cursor: pointer;
+      }
+      button.act:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      button.act.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--paper);
+        font-weight: 600;
+      }
+      button.act.primary:hover {
+        opacity: 0.9;
+        color: var(--paper);
+      }
+      button.act:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .issues {
+        margin-top: 10px;
+        padding: 9px 12px;
+        border-radius: 7px;
+        background: color-mix(in srgb, var(--warn) 9%, transparent);
+        border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
+        font-size: 13px;
+      }
+      .issues b {
+        color: var(--warn);
+      }
+      .issues div {
+        margin-top: 3px;
+        color: var(--muted);
+      }
+
+      .preview {
+        margin-top: 12px;
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      .preview h4 {
+        margin: 0 0 6px;
+        font-size: 11.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--faint);
+      }
+      pre.body {
+        margin: 0;
+        white-space: pre-wrap;
+        word-wrap: break-word;
+        font:
+          13px/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        max-height: 340px;
+        overflow: auto;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 12px;
+      }
+      textarea.body {
+        width: 100%;
+        min-height: 340px;
+        font:
+          13px/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: var(--paper);
+        color: var(--ink);
+        border: 1px solid var(--accent);
+        border-radius: 7px;
+        padding: 12px;
+        resize: vertical;
+      }
+      .hidden-note {
+        margin-top: 10px;
+        font-size: 12.5px;
+        color: var(--faint);
+        border-left: 2px solid var(--line);
+        padding-left: 10px;
+      }
+
+      .empty {
+        text-align: center;
+        padding: 56px 20px;
+        color: var(--faint);
+      }
+      .empty b {
+        display: block;
+        color: var(--ink);
+        font-size: 17px;
+        font-family: Georgia, serif;
+        margin-bottom: 6px;
+        font-weight: 600;
+      }
+
+      /* Drop zone */
+      .drop {
+        border: 2px dashed var(--line);
+        border-radius: var(--radius);
+        padding: 42px 20px;
+        text-align: center;
+        color: var(--muted);
+        transition: 0.12s;
+        cursor: pointer;
+      }
+      .drop.over {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .verdict {
+        margin-bottom: 12px;
+        padding: 11px 14px;
+        border-radius: 7px;
+        font-size: 13.5px;
+      }
+      .verdict.ok {
+        background: color-mix(in srgb, var(--ok) 9%, transparent);
+        border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent);
+      }
+      .verdict.ok b {
+        color: var(--ok);
+      }
+      .verdict div {
+        margin-top: 3px;
+        color: var(--muted);
+      }
+      pre.log {
+        background: #14130f;
+        color: #d6d0c4;
+        padding: 15px;
+        border-radius: var(--radius);
+        font:
+          12.5px/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        max-height: 420px;
+        overflow: auto;
+        white-space: pre-wrap;
+        word-wrap: break-word;
+      }
+      .note {
+        font-size: 13px;
+        color: var(--muted);
+        margin: 0 0 18px;
+      }
+      h2 {
+        font-family: Georgia, serif;
+        font-size: 17px;
+        font-weight: 600;
+        margin: 26px 0 10px;
+      }
+      h2:first-child {
+        margin-top: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1 id="siteTitle">Loading…</h1>
+        <div class="sub" id="vaultPath"></div>
+      </div>
+      <nav>
+        <button data-tab="review" class="on">Review</button>
+        <button data-tab="materials">Materials</button>
+        <button data-tab="publish">Publish</button>
+      </nav>
+    </header>
+    <main id="main"><div class="empty">Loading…</div></main>
+
+    <script type="module">
+      import { verdictOf } from "/build-log.mjs"
+      const $ = (s, r = document) => r.querySelector(s)
+      const el = (t, props = {}, kids = []) => {
+        const n = Object.assign(document.createElement(t), props)
+        for (const k of [].concat(kids)) n.append(k)
+        return n
+      }
+      const api = async (p, opts) => {
+        const r = await fetch(p, opts)
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.statusText)
+        return r.json()
+      }
+      const post = (p, body) =>
+        api(p, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body ?? {}),
+        })
+
+      let state = null
+      let tab = "review"
+      const open = new Set() // expanded page cards
+
+      const KIND = {
+        lesson: "Lesson",
+        unit: "Unit",
+        assessment: "Assessment",
+        overview: "Course",
+        shared: "Shared",
+        bookkeeping: "Bookkeeping",
+        other: "Page",
+      }
+      const courseName = (dir) => state.courses.find((c) => c.dir === dir)?.name ?? "Other"
+
+      async function load() {
+        state = await api("/api/state")
+        $("#siteTitle").textContent = state.site.title
+        $("#vaultPath").textContent = state.vaultRoot
+        render()
+      }
+
+      // ── Review ────────────────────────────────────────────────────────────
+      // The screen this whole app exists for: turn "hand-edit publish: public
+      // in YAML" into one button, and show the teacher exactly what a student
+      // would see before they grant it.
+
+      function reviewable() {
+        return state.pages.filter((p) => p.kind !== "bookkeeping")
+      }
+
+      async function toggle(page, card) {
+        const to = !page.approved
+        if (!to && !confirm(`Take "${page.title}" off the student site?`)) return
+        await post(to ? "/api/approve" : "/api/unapprove", { rel: page.rel })
+        page.approved = to
+        // Re-render the card in place rather than re-rendering the list: the
+        // card must not jump out from under the cursor mid-review. The section
+        // counts do have to follow, though, or they go stale immediately.
+        card.replaceWith(pageCard(page))
+        renderStrip()
+        refreshHeadings()
+      }
+
+      // Section headings carry live counts, so they are recomputed whenever an
+      // approval changes without moving any card.
+      function refreshHeadings() {
+        const pages = reviewable()
+        const waiting = pages.filter((p) => !p.approved).length
+        const live = pages.length - waiting
+        const w = $("#hWaiting")
+        const l = $("#hLive")
+        if (w) w.textContent = `Waiting for you (${waiting})`
+        if (l) l.textContent = `On the student site (${live})`
+      }
+
+      async function expand(page, card) {
+        open.add(page.rel)
+        const data = await api("/api/page?rel=" + encodeURIComponent(page.rel))
+        card.replaceWith(pageCard(page, data))
+      }
+
+      function pageCard(page, data) {
+        const blocked = page.dateIssues.length > 0
+        const card = el("div", { className: "card" + (page.approved ? " live" : "") })
+
+        const head = el("div", { className: "row" })
+        head.append(
+          el("div", { className: "grow" }, [
+            el("h3", { textContent: page.title }),
+            el("div", { className: "path", textContent: page.rel }),
+          ]),
+          el("span", { className: "tag", textContent: KIND[page.kind] ?? page.kind }),
+          el("span", {
+            className: "tag" + (page.approved ? " live" : ""),
+            textContent: page.approved ? "on the site" : "not published",
+          }),
+        )
+        if (blocked)
+          head.append(el("span", { className: "tag issue", textContent: "date problem" }))
+        card.append(head)
+
+        if (blocked) {
+          const box = el("div", { className: "issues" }, [
+            el("b", { textContent: "This page cannot publish until the dates are fixed" }),
+          ])
+          for (const i of page.dateIssues)
+            box.append(el("div", { textContent: i.replace(/^date check: \S+ — /, "") }))
+          card.append(box)
+        }
+
+        // Not a block: the page will publish, but with a warning, and the
+        // teacher should see why here rather than in a build log afterwards.
+        if (page.leakIssues?.length) {
+          const box = el("div", { className: "issues" }, [
+            el("b", { textContent: "This page will be flagged when you publish" }),
+            el("div", {
+              textContent:
+                "It still reads like planning notes in places. Move these into Teacher notes, or rewrite them for students.",
+            }),
+          ])
+          for (const i of page.leakIssues)
+            box.append(
+              el("div", {
+                style: "color:var(--faint)",
+                textContent: i.replace(/^teacher-voice fragment: /, "· "),
+              }),
+            )
+          card.append(box)
+        }
+
+        const actions = el("div", { className: "row", style: "margin-top:12px" })
+        const btn = el("button", {
+          className: "act" + (page.approved || blocked ? "" : " primary"),
+          textContent: page.approved ? "Remove from site" : "Publish to students",
+          disabled: blocked && !page.approved,
+          onclick: () => toggle(page, card),
+        })
+        actions.append(btn)
+
+        if (!data) {
+          actions.append(
+            el("button", {
+              className: "act",
+              textContent: "Read it",
+              onclick: () => expand(page, card),
+            }),
+          )
+        } else {
+          actions.append(
+            el("button", {
+              className: "act",
+              textContent: "Close",
+              onclick: () => {
+                open.delete(page.rel)
+                card.replaceWith(pageCard(page))
+              },
+            }),
+          )
+          let editing = false
+          const edit = el("button", {
+            className: "act",
+            textContent: "Edit",
+            onclick: async () => {
+              const pre = $(".body", card)
+              if (!editing) {
+                const ta = el("textarea", { className: "body", value: data.body })
+                pre.replaceWith(ta)
+                edit.textContent = "Save"
+                editing = true
+              } else {
+                await post("/api/save", { rel: page.rel, body: $("textarea.body", card).value })
+                open.delete(page.rel)
+                await load()
+              }
+            },
+          })
+          actions.append(edit)
+        }
+        actions.append(el("div", { className: "grow" }))
+        actions.append(el("span", { className: "sub", textContent: page.words + " words" }))
+        card.append(actions)
+
+        if (data) {
+          const prev = el("div", { className: "preview" }, [
+            el("h4", { textContent: "What students would see" }),
+            el("pre", { className: "body", textContent: data.studentBody.trim() }),
+          ])
+          card.append(prev)
+          if (data.teacherNotes.trim())
+            card.append(
+              el("div", {
+                className: "hidden-note",
+                textContent:
+                  "Your Teacher notes are kept out of this preview and never publish, " +
+                  "however you word them.",
+              }),
+            )
+        }
+        return card
+      }
+
+      function renderReview() {
+        const m = $("#main")
+        m.replaceChildren()
+        renderStrip()
+
+        const pages = reviewable()
+        if (!pages.length) {
+          m.append(
+            el("div", { className: "empty" }, [
+              el("b", { textContent: "Nothing to review yet" }),
+              el("div", {
+                textContent:
+                  "Add your materials, then ask Claude to organise them. Drafted pages appear here.",
+              }),
+            ]),
+          )
+          return
+        }
+
+        // Waiting first — that's the teacher's actual to-do list.
+        const waiting = pages.filter((p) => !p.approved)
+        const live = pages.filter((p) => p.approved)
+
+        if (waiting.length) {
+          m.append(el("h2", { id: "hWaiting", textContent: `Waiting for you (${waiting.length})` }))
+          m.append(
+            el("p", {
+              className: "note",
+              textContent:
+                "Nothing here is visible to students. Read a page, change anything you want, then publish it.",
+            }),
+          )
+          for (const p of waiting) m.append(pageCard(p, undefined))
+        }
+        if (live.length) {
+          m.append(el("h2", { id: "hLive", textContent: `On the student site (${live.length})` }))
+          for (const p of live) m.append(pageCard(p, undefined))
+        }
+      }
+
+      function renderStrip() {
+        const pages = reviewable()
+        const live = pages.filter((p) => p.approved).length
+        const issues = pages.filter((p) => p.dateIssues.length).length
+        let strip = $(".strip")
+        if (!strip) {
+          strip = el("div", { className: "strip" })
+          $("#main").prepend(strip)
+        }
+        strip.replaceChildren(
+          el("div", { className: "stat" }, [
+            el("b", { textContent: String(live) }),
+            el("span", { textContent: "on the site" }),
+          ]),
+          el("div", { className: "stat" }, [
+            el("b", { textContent: String(pages.length - live) }),
+            el("span", { textContent: "waiting for you" }),
+          ]),
+          el("div", { className: "stat" }, [
+            el("b", { textContent: String(state.materials.length) }),
+            el("span", { textContent: "materials" }),
+          ]),
+          ...(issues
+            ? [
+                el("div", { className: "stat" }, [
+                  el("b", { textContent: String(issues), style: "color:var(--warn)" }),
+                  el("span", { textContent: "date problems" }),
+                ]),
+              ]
+            : []),
+        )
+      }
+
+      // ── Materials ─────────────────────────────────────────────────────────
+
+      function renderMaterials() {
+        const m = $("#main")
+        m.replaceChildren()
+        m.append(
+          el("h2", { textContent: "Your materials" }),
+          el("p", {
+            className: "note",
+            textContent:
+              "Syllabuses, schedules, old lesson plans, reading lists, whatever you already have, in whatever state. These files are never changed and never published.",
+          }),
+        )
+
+        const pick = el("input", { type: "file", multiple: true, style: "display:none" })
+        const which = el("select", { style: "font:inherit;padding:7px;border-radius:7px" })
+        for (const c of state.courses)
+          which.append(el("option", { value: c.dir.split("/").pop(), textContent: c.name }))
+
+        const drop = el("div", { className: "drop" }, [
+          el("div", { textContent: "Drop files here, or click to choose" }),
+        ])
+        const send = async (files) => {
+          for (const f of files) {
+            const b64 = btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer())))
+            await post("/api/upload", { course: which.value, name: f.name, dataBase64: b64 })
+          }
+          await load()
+        }
+        drop.onclick = () => pick.click()
+        pick.onchange = () => send(pick.files)
+        drop.ondragover = (e) => (e.preventDefault(), drop.classList.add("over"))
+        drop.ondragleave = () => drop.classList.remove("over")
+        drop.ondrop = (e) => {
+          e.preventDefault()
+          drop.classList.remove("over")
+          send(e.dataTransfer.files)
+        }
+
+        m.append(
+          el("div", { className: "row", style: "margin-bottom:12px" }, [
+            el("span", { className: "sub", textContent: "Add to:" }),
+            which,
+          ]),
+        )
+        m.append(drop, pick)
+
+        if (state.materials.length) {
+          m.append(el("h2", { textContent: "Already added" }))
+          for (const f of state.materials)
+            m.append(
+              el("div", { className: "card" }, [
+                el("div", { className: "row" }, [
+                  el("div", { className: "grow" }, [
+                    el("h3", { textContent: f.rel.split("/").slice(1).join("/") }),
+                    el("div", {
+                      className: "path",
+                      textContent:
+                        courseName("classes/" + f.course) +
+                        " · " +
+                        Math.round(f.size / 1024) +
+                        " KB",
+                    }),
+                  ]),
+                  el("span", { className: "tag", textContent: f.ext || "file" }),
+                ]),
+              ]),
+            )
+        }
+      }
+
+      // ── Publish ───────────────────────────────────────────────────────────
+
+      // The log is engine output: exact, but written for whoever is reading a
+      // terminal. This says what it means for the teacher, in one line, and is
+      // honest when the run failed rather than burying it in the scrollback.
+      function showVerdict(box, log) {
+        const v = verdictOf(log)
+        box.replaceChildren()
+        box.style.display = "block"
+        if (v.status === "ok") {
+          box.className = "verdict ok"
+          box.append(
+            el("b", {
+              textContent:
+                v.published === null
+                  ? "Done. The student pages were written."
+                  : `Done. ${v.published} page${v.published === 1 ? "" : "s"} written for students.`,
+            }),
+            el("div", { textContent: "Nothing else in your vault left this machine." }),
+          )
+          return
+        }
+        box.className = "verdict issues"
+        box.append(
+          el("b", {
+            textContent:
+              v.status === "warned"
+                ? "Built, but something needs your eyes"
+                : "Nothing was published. The build stopped.",
+          }),
+          el("div", {
+            textContent:
+              v.status === "warned"
+                ? "Look for the ⚠ lines below. Pages flagged there are worth reading before you push."
+                : "The reason is in the log below. Nothing reached students, which is the intended behavior when a check fails.",
+          }),
+        )
+      }
+
+      function renderPublish() {
+        const m = $("#main")
+        m.replaceChildren()
+        const pages = reviewable()
+        const live = pages.filter((p) => p.approved).length
+        const issues = pages.filter((p) => p.dateIssues.length)
+
+        m.append(
+          el("h2", { textContent: "Publish" }),
+          el("p", {
+            className: "note",
+            textContent: `${live} page${live === 1 ? "" : "s"} will go to students. Everything else stays on this machine.`,
+          }),
+        )
+
+        if (issues.length) {
+          const box = el("div", { className: "issues" }, [
+            el("b", {
+              textContent: `${issues.length} page${issues.length === 1 ? " has" : "s have"} a date problem, so publishing will stop`,
+            }),
+          ])
+          for (const p of issues) box.append(el("div", { textContent: p.title }))
+          m.append(box)
+        }
+
+        const verdict = el("div", { style: "display:none" })
+        const out = el("pre", { className: "log", textContent: "", style: "display:none" })
+        const go = el("button", {
+          className: "act primary",
+          textContent: "Build the site",
+          onclick: async () => {
+            go.disabled = true
+            go.textContent = "Building…"
+            verdict.style.display = "none"
+            out.style.display = "block"
+            out.textContent = "Starting…\n"
+            const r = await fetch("/api/build", { method: "POST" })
+            const reader = r.body.getReader()
+            const dec = new TextDecoder()
+            let log = ""
+            for (;;) {
+              const { value, done } = await reader.read()
+              if (done) break
+              log += dec.decode(value, { stream: true })
+              out.textContent = log
+              out.scrollTop = out.scrollHeight
+            }
+            go.disabled = false
+            go.textContent = "Build again"
+            // The log stays on screen. Refresh the underlying data without
+            // re-rendering this tab, or the teacher loses the output they just
+            // waited for and has no idea whether it worked.
+            state = await api("/api/state")
+            showVerdict(verdict, log)
+          },
+        })
+        m.append(el("div", { className: "row", style: "margin:16px 0" }, [go]), verdict, out)
+        m.append(
+          el("p", {
+            className: "note",
+            style: "margin-top:18px",
+            textContent:
+              "Building writes the student pages locally. To put them online, commit and push. Your host does the rest.",
+          }),
+        )
+      }
+
+      // ── Shell ─────────────────────────────────────────────────────────────
+
+      function render() {
+        if (tab === "review") renderReview()
+        else if (tab === "materials") renderMaterials()
+        else renderPublish()
+      }
+
+      for (const b of document.querySelectorAll("nav button"))
+        b.onclick = () => {
+          tab = b.dataset.tab
+          for (const o of document.querySelectorAll("nav button")) o.classList.toggle("on", o === b)
+          render()
+        }
+
+      load().catch((e) => {
+        $("#main").replaceChildren(
+          el("div", { className: "empty" }, [
+            el("b", { textContent: "Could not read your vault" }),
+            el("div", { textContent: e.message }),
+          ]),
+        )
+      })
+    </script>
+  </body>
+</html>

@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process"
 import { loadConfig, CONFIG_PATH } from "./config.mjs"
 import { parseCalendar } from "./date-check.mjs"
 import { isPublic } from "./filter.mjs"
+import { resolveKey } from "./credentials.mjs"
 
 const HERE = import.meta.dirname
 const exists = (p) =>
@@ -136,26 +137,10 @@ if (cfg) {
   }
 
   // ── Credentials ───────────────────────────────────────────────────────────
+  // Same resolver the publish path uses, deliberately: a doctor with its own
+  // lookup can pass while the thing it is vouching for fails.
   const keyEnv = cfg.provider.apiKeyEnv
-  let key = process.env[keyEnv]
-  let where = "the environment"
-  if (!key && process.platform === "darwin") {
-    try {
-      key = execFileSync("security", ["find-generic-password", "-s", keyEnv, "-w"], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim()
-      where = "your Keychain"
-    } catch {
-      /* not stored */
-    }
-  }
-  if (!key && (await exists(join(HERE, ".env")))) {
-    if ((await readFile(join(HERE, ".env"), "utf8")).includes(`${keyEnv}=`)) {
-      key = "from .env"
-      where = ".env"
-    }
-  }
+  const { key, where } = resolveKey(keyEnv)
   if (key) ok("AI credentials", `${keyEnv} found in ${where}`)
   else if (cfg.provider.kind === "openai-compatible" && cfg.provider.baseUrl.includes("localhost"))
     ok("AI credentials", "not needed for a local model")

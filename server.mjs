@@ -1,0 +1,327 @@
+#!/usr/bin/env node
+// server.mjs — the local app. `npm run app`
+//
+// A small HTTP server that runs on the teacher's own machine and serves a
+// browser UI. Their materials, their vault, and their AI calls all stay local;
+// nothing here uploads anything. The only thing that ever leaves is the pages
+// they approve, and that happens through the same publish pipeline as before.
+//
+// Deliberately dependency-free (node:http, no framework) and deliberately
+// API-shaped: the UI never touches the filesystem, it calls endpoints. That is
+// what makes the two upgrade paths cheap —
+//
+//   → desktop app: Electron wraps this exact server, UI unchanged
+//   → hosted:      same endpoints, different storage behind them
+//
+// Endpoints
+//   GET  /api/state           courses, pages, approval status, health
+//   GET  /api/page?rel=...    one page: frontmatter, body, teacher-notes split
+//   POST /api/approve         grant `publish: public`   {rel}
+//   POST /api/unapprove       revoke it                 {rel}
+//   POST /api/save            write an edited body      {rel, body}
+//   POST /api/build           run sync.mjs, stream the log
+//   GET  /api/materials       what is in raw/
+//   POST /api/upload          drop a file into raw/<course>/
+
+import { createServer } from "node:http"
+import { readFile, writeFile, readdir, mkdir, stat, access } from "node:fs/promises"
+import { join, relative, extname, basename, dirname, normalize as normPath } from "node:path"
+import { spawn } from "node:child_process"
+import { loadConfig } from "./config.mjs"
+import { isPublic, stripTeacherNotes } from "./filter.mjs"
+import { loadCalendar, checkPageDates } from "./date-check.mjs"
+import { leakProblems } from "./reframe.mjs"
+import { EXIT_MARKER } from "./build-log.mjs"
+
+const HERE = import.meta.dirname
+const PORT = Number(process.env.PORT ?? 4600)
+const cfg = await loadConfig()
+const VAULT = cfg.vault
+const VAULT_ROOT = VAULT.replace(/\/wiki\/?$/, "")
+const RAW = join(VAULT_ROOT, "raw")
+
+const exists = (p) =>
+  access(p).then(
+    () => true,
+    () => false,
+  )
+
+// ── Path safety ─────────────────────────────────────────────────────────────
+// Every `rel` arrives from the browser. Confine it to the vault: resolve, then
+// verify it is still inside. Without this, a crafted rel could read or write
+// anywhere the teacher's account can reach.
+function safeVaultPath(rel) {
+  if (typeof rel !== "string" || !rel.endsWith(".md")) return null
+  const full = normPath(join(VAULT, rel))
+  if (!full.startsWith(VAULT + "/")) return null
+  return full
+}
+
+// `raw/` is the teacher's own material, so an upload has more latitude than a
+// vault write. It still gets two limits: the filename is reduced to its base
+// name, and the destination must be a course the config already knows about.
+// Sanitizing an unknown course instead of rejecting it quietly manufactured
+// folders (`../../../../tmp` became `raw/tmp/`) that no course would ever read.
+const COURSE_DIRS = new Set(cfg.courses.map((c) => c.dir.split("/").pop()).concat("shared"))
+
+function safeRawPath(course, name) {
+  const clean = basename(String(name ?? ""))
+  if (!clean || clean.startsWith(".")) return null
+  if (!COURSE_DIRS.has(String(course ?? ""))) return null
+  const dir = normPath(join(RAW, String(course)))
+  if (!dir.startsWith(RAW + "/")) return null
+  return { dir, full: join(dir, clean) }
+}
+
+// ── Vault reading ───────────────────────────────────────────────────────────
+
+async function walk(dir) {
+  const out = []
+  for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const full = join(dir, e.name)
+    if (e.isDirectory()) out.push(...(await walk(full)))
+    else out.push(full)
+  }
+  return out
+}
+
+const splitFrontmatter = (raw) => {
+  const m = raw.match(/^---\n([\s\S]*?)\n---\n/)
+  return { fm: m?.[1] ?? "", body: m ? raw.slice(m[0].length) : raw, fmLen: m?.[0].length ?? 0 }
+}
+
+// What kind of page this is, for grouping in the UI. Bookkeeping pages are
+// never publish candidates, so they are listed separately rather than sitting
+// in the review queue looking like work.
+function classify(rel) {
+  if (/^(index|log)\.md$/.test(rel)) return "bookkeeping"
+  if (rel.startsWith("shared/")) return "shared"
+  if (rel.includes("/lesson-plans/")) return "lesson"
+  if (rel.includes("/unit-plans/")) return "unit"
+  if (rel.includes("/assessments/")) return "assessment"
+  if (rel.startsWith("classes/")) return "overview"
+  return "other"
+}
+
+const courseOf = (rel) => (cfg.courses.find((c) => rel.startsWith(c.dir + "/")) ?? {}).dir ?? null
+
+async function readVault() {
+  const calendar = await loadCalendar(VAULT, cfg.calendarPage)
+  const pages = []
+  for (const file of await walk(VAULT)) {
+    if (!file.endsWith(".md")) continue
+    const rel = relative(VAULT, file)
+    const raw = await readFile(file, "utf8")
+    const { fm, body } = splitFrontmatter(raw)
+    const tn = stripTeacherNotes(body)
+    // The teacher sees the same date findings the publish gate will enforce,
+    // before they try to publish rather than after it blocks them.
+    const dateIssues = rel === cfg.calendarPage ? [] : checkPageDates(rel, tn.body, calendar)
+    // The same tripwires the publish run will apply, shown while the teacher
+    // can still act on them. Finding out after the build that a page reads as
+    // teacher prose is finding out too late.
+    const leakIssues = leakProblems(
+      tn.body.replace(/^---\n[\s\S]*?\n---\n/, ""),
+      cfg.leakMarkers ?? [],
+    )
+    pages.push({
+      rel,
+      title: fm.match(/^title:\s*"?(.+?)"?\s*$/m)?.[1] ?? rel,
+      kind: classify(rel),
+      course: courseOf(rel),
+      approved: isPublic(fm),
+      hasTeacherNotes: tn.stripped,
+      words: tn.body.split(/\s+/).filter(Boolean).length,
+      updated: fm.match(/^last_updated:\s*(\S+)/m)?.[1] ?? null,
+      dateIssues,
+      leakIssues,
+    })
+  }
+  pages.sort((a, b) => a.rel.localeCompare(b.rel))
+  return { pages, calendar }
+}
+
+async function materials() {
+  const out = []
+  for (const file of await walk(RAW)) {
+    if (basename(file).startsWith(".")) continue
+    const s = await stat(file)
+    out.push({
+      rel: relative(RAW, file),
+      course: relative(RAW, file).split("/")[0],
+      size: s.size,
+      ext: extname(file).slice(1).toLowerCase(),
+    })
+  }
+  return out.sort((a, b) => a.rel.localeCompare(b.rel))
+}
+
+// ── Frontmatter mutation: the approval step ─────────────────────────────────
+// This is the one write the app makes to the vault, and it is exactly the
+// action the safety model rests on. It sets or clears a single key and touches
+// nothing else on the page.
+async function setApproval(rel, approve) {
+  const full = safeVaultPath(rel)
+  if (!full) throw new Error("bad path")
+  const raw = await readFile(full, "utf8")
+  const { fm, body, fmLen } = splitFrontmatter(raw)
+  if (!fmLen) throw new Error("page has no frontmatter")
+  const without = fm
+    .split("\n")
+    .filter((l) => !/^publish:/.test(l))
+    .join("\n")
+  const next = approve ? `publish: public\n${without}` : without
+  await writeFile(full, `---\n${next}\n---\n${body}`)
+  return { rel, approved: approve }
+}
+
+async function saveBody(rel, body) {
+  const full = safeVaultPath(rel)
+  if (!full) throw new Error("bad path")
+  const raw = await readFile(full, "utf8")
+  const { fm, fmLen } = splitFrontmatter(raw)
+  if (!fmLen) throw new Error("page has no frontmatter")
+  await writeFile(full, `---\n${fm}\n---\n${body.replace(/\s*$/, "\n")}`)
+  return { rel, saved: true }
+}
+
+// ── HTTP ────────────────────────────────────────────────────────────────────
+
+const json = (res, code, data) => {
+  res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(JSON.stringify(data))
+}
+
+const readBody = (req) =>
+  new Promise((resolve, reject) => {
+    let data = ""
+    req.on("data", (c) => {
+      data += c
+      if (data.length > 25 * 1024 * 1024) reject(new Error("body too large"))
+    })
+    req.on("end", () => {
+      try {
+        resolve(data ? JSON.parse(data) : {})
+      } catch (e) {
+        reject(e)
+      }
+    })
+  })
+
+// Run a script and stream its output back as it happens, so a build that takes
+// a minute shows progress instead of a spinner.
+function streamCommand(res, args, env = {}) {
+  res.writeHead(200, {
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  })
+  const child = spawn(process.execPath, args, {
+    cwd: HERE,
+    env: { ...process.env, ...env },
+  })
+  child.stdout.on("data", (c) => res.write(c))
+  child.stderr.on("data", (c) => res.write(c))
+  child.on("close", (code) => {
+    res.write(`\n${EXIT_MARKER(code)}\n`)
+    res.end()
+  })
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, `http://localhost:${PORT}`)
+  const path = url.pathname
+
+  try {
+    if (path === "/" || path === "/index.html") {
+      const html = await readFile(join(HERE, "ui", "index.html"), "utf8")
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      })
+      return res.end(html)
+    }
+
+    // The UI imports the same modules the tests do. Confined to this repo's own
+    // .mjs files: no directory traversal, no serving the teacher's vault.
+    if (path.endsWith(".mjs")) {
+      const name = basename(path)
+      const full = join(HERE, name)
+      if (!(await exists(full))) return json(res, 404, { error: "not found" })
+      res.writeHead(200, {
+        "content-type": "text/javascript; charset=utf-8",
+        "cache-control": "no-store",
+      })
+      return res.end(await readFile(full, "utf8"))
+    }
+
+    if (path === "/api/state") {
+      const { pages } = await readVault()
+      return json(res, 200, {
+        site: cfg.site,
+        vault: VAULT,
+        vaultRoot: VAULT_ROOT,
+        courses: cfg.courses,
+        calendarPage: cfg.calendarPage,
+        pages,
+        materials: await materials(),
+      })
+    }
+
+    if (path === "/api/page") {
+      const full = safeVaultPath(url.searchParams.get("rel"))
+      if (!full) return json(res, 400, { error: "bad path" })
+      const raw = await readFile(full, "utf8")
+      const { fm, body } = splitFrontmatter(raw)
+      const tn = stripTeacherNotes(body)
+      return json(res, 200, {
+        rel: url.searchParams.get("rel"),
+        frontmatter: fm,
+        body,
+        studentBody: tn.body,
+        teacherNotes: tn.stripped ? body.slice(tn.body.length) : "",
+        approved: isPublic(fm),
+      })
+    }
+
+    if (req.method === "POST" && (path === "/api/approve" || path === "/api/unapprove")) {
+      const { rel } = await readBody(req)
+      return json(res, 200, await setApproval(rel, path === "/api/approve"))
+    }
+
+    if (req.method === "POST" && path === "/api/save") {
+      const { rel, body } = await readBody(req)
+      return json(res, 200, await saveBody(rel, body))
+    }
+
+    if (req.method === "POST" && path === "/api/upload") {
+      const { course, name, dataBase64 } = await readBody(req)
+      const p = safeRawPath(course, name)
+      if (!p) return json(res, 400, { error: "bad path" })
+      await mkdir(p.dir, { recursive: true })
+      await writeFile(p.full, Buffer.from(String(dataBase64 ?? ""), "base64"))
+      return json(res, 200, { saved: relative(RAW, p.full) })
+    }
+
+    if (req.method === "POST" && path === "/api/build")
+      return streamCommand(res, [join(HERE, "sync.mjs")])
+
+    if (path === "/api/doctor") return streamCommand(res, [join(HERE, "doctor.mjs")])
+
+    json(res, 404, { error: "not found" })
+  } catch (err) {
+    json(res, 500, { error: err.message })
+  }
+})
+
+// Bound to 127.0.0.1, not 0.0.0.0: the app is for the person at this machine,
+// and must not be reachable from the school network.
+server.listen(PORT, "127.0.0.1", () => {
+  console.log("")
+  console.log(`  ${cfg.site.title}`)
+  console.log(`  http://localhost:${PORT}`)
+  console.log("")
+  console.log(`  vault: ${VAULT_ROOT}`)
+  console.log(`  Everything stays on this machine. Ctrl-C to stop.`)
+  console.log("")
+})

@@ -2,7 +2,7 @@
 
 A publish engine that turns a teacher's course wiki into a password-gated student site — with a privacy model built so that **nothing publishes by accident, ever.**
 
-The vault (created by the `course-wiki-setup` skill, or any wiki following its schema) is teacher-facing: planning notes, unconfirmed dates, internal rationale. This repo is the gate between that and the web. It is a [Quartz 4](https://quartz.jzhao.xyz) site plus four small modules:
+The vault (created by the `course-wiki-setup` skill, or any wiki following its schema) is teacher-facing: planning notes, unconfirmed dates, internal rationale. This repo is the gate between that and the web. It is a [Quartz 4](https://quartz.jzhao.xyz) site plus a handful of small modules:
 
 | Module                                  | Job                                                                                              |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -11,6 +11,7 @@ The vault (created by the `course-wiki-setup` skill, or any wiki following its s
 | `reframe.mjs` + `providers.mjs`         | Rewrite each published page into student voice, cached; Anthropic or any OpenAI-compatible model |
 | `auto-sync.mjs` + `install-autosync.sh` | Daily fail-closed auto-publish (macOS launchd)                                                   |
 | `middleware.ts`                         | Site-wide password gate on Vercel (fails closed)                                                 |
+| `server.mjs` + `ui/`                    | The local app: review, approve, upload, build, in a browser                                      |
 
 ## The safety chain, in order
 
@@ -34,9 +35,22 @@ That is the whole local setup. The wizard finds your vault on disk, reads the co
 Then:
 
 ```bash
-npm start      # preview at http://localhost:8080
+npm run app    # the app, at http://localhost:4600
+npm start      # preview the student site at http://localhost:8080
 npm run doctor # check the whole install, in plain language
 ```
+
+## The app
+
+`npm run app` opens a browser window with three tabs. It is the whole job without a text editor:
+
+- **Review** — every page in the vault, with what a student would see (teacher notes already stripped). One button grants `publish: public`; the page shows any date problem that would block the build and any phrasing that would be flagged, before publishing rather than after.
+- **Materials** — drag files into `raw/<course>/`. These are never changed and never published.
+- **Publish** — runs the build, streams the log, and says in one sentence whether anything reached students.
+
+The server binds to `127.0.0.1` only, so it is not reachable from the school network. It writes exactly one thing to the vault: the `publish:` key on a page the teacher clicked. Everything else it does is read-only.
+
+It is deliberately API-shaped (the UI calls endpoints, never the filesystem), which is what makes the next two steps cheap: an Electron wrapper reuses this server and this UI unchanged, and a hosted version reuses the same endpoints with different storage behind them.
 
 **To put it online:** push to GitHub, import the repo into Vercel (build command and output directory are preconfigured in `vercel.json`), then `vercel env add SITE_PASSWORD`. **To publish daily by itself:** `./install-autosync.sh`.
 
@@ -96,6 +110,8 @@ npm test
 **Treat a red test as a publish blocker, not a style nit.** Each one stands for something a teacher is trusting the pipeline with, so a failure means something that should have stayed on their machine is about to reach students.
 
 The suite is mutation-checked: deliberately loosening the allowlist, stopping the teacher-notes strip at the next heading, dropping the holiday check, or letting withheld links survive each turns it red.
+
+`app.test.mjs` covers what the app _tells_ you: that a clean build is not reported as a failure and a failed one is not reported as clean, that a truncated log counts as failure rather than success, that the API key is resolved through one lookup shared by `doctor` and the publish path, and that no shipped template ships phrasing that would trip the engine's own tripwires on a teacher's first publish. It also checks the source files for stray control bytes, which have caused three separate bugs here and are invisible in every editor.
 
 ### The deployed half
 

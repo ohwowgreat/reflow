@@ -1,0 +1,81 @@
+// credentials.mjs — where the API key comes from, decided in exactly one place.
+//
+// The setup wizard offers to store the key in the macOS Keychain, which is the
+// right place for it: not in the repo, not in a dotfile, not in shell history.
+// But a key in the Keychain is invisible to a plain `node sync.mjs`, and the
+// failure it produces ("no credentials found") reads like the teacher never
+// entered one. They did. Nothing was reading it back.
+//
+// So every entry point resolves the key through here: the CLI, the local app,
+// the daily auto-sync, and doctor. If they disagreed, doctor would report a
+// healthy install that cannot publish.
+//
+// Order: the environment wins (an explicit export is a deliberate override),
+// then the Keychain, then a local .env file.
+
+import { execFileSync } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+
+const HERE = import.meta.dirname
+const cache = new Map()
+
+function fromKeychain(name) {
+  if (process.platform !== "darwin") return null
+  try {
+    return (
+      execFileSync("security", ["find-generic-password", "-s", name, "-w"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim() || null
+    )
+  } catch {
+    return null // not stored, or the user declined the Keychain prompt
+  }
+}
+
+function fromDotEnv(name) {
+  try {
+    const line = readFileSync(join(HERE, ".env"), "utf8")
+      .split("\n")
+      .find((l) => l.trim().startsWith(`${name}=`))
+    if (!line) return null
+    return (
+      line
+        .slice(line.indexOf("=") + 1)
+        .trim()
+        .replace(/^["']|["']$/g, "") || null
+    )
+  } catch {
+    return null
+  }
+}
+
+// Returns { key, where } — `where` is for messages to the teacher, so they can
+// tell "I never set one" from "it is set somewhere I did not expect".
+export function resolveKey(name) {
+  if (!name) return { key: null, where: null }
+  // Only hits are cached. The setup wizard stores a key partway through its own
+  // run, and a cached miss would hide it from the build that follows.
+  const hit = cache.get(name)
+  if (hit?.key) return hit
+
+  let out = { key: null, where: null }
+  if (process.env[name]) out = { key: process.env[name], where: "the environment" }
+  else {
+    const kc = fromKeychain(name)
+    if (kc) out = { key: kc, where: "your Keychain" }
+    else {
+      const de = fromDotEnv(name)
+      if (de) out = { key: de, where: ".env" }
+    }
+  }
+
+  // Publish it to the environment as well: the Anthropic SDK resolves
+  // ANTHROPIC_API_KEY on its own, and a child process spawned by the app or by
+  // launchd inherits it from here rather than finding nothing.
+  if (out.key && !process.env[name]) process.env[name] = out.key
+
+  cache.set(name, out)
+  return out
+}

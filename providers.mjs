@@ -12,6 +12,7 @@
 // page-level: reframe.mjs publishes that page unreframed with a warning.
 
 import Anthropic from "@anthropic-ai/sdk"
+import { resolveKey } from "./credentials.mjs"
 
 export class ProviderError extends Error {
   constructor(message, { fatal = false } = {}) {
@@ -32,7 +33,7 @@ export function makeCaller(provider) {
 }
 
 function anthropicCaller(provider) {
-  const key = process.env[provider.apiKeyEnv]
+  const { key } = resolveKey(provider.apiKeyEnv)
   let client
   try {
     // With no explicit key the SDK still resolves ANTHROPIC_API_KEY,
@@ -40,7 +41,8 @@ function anthropicCaller(provider) {
     client = key ? new Anthropic({ apiKey: key }) : new Anthropic()
   } catch (err) {
     throw new ProviderError(
-      `no Claude API credentials found. Set ${provider.apiKeyEnv} (or run \`ant auth login\`), ` +
+      `no Claude API credentials found. Set ${provider.apiKeyEnv} in your environment or ` +
+        `Keychain (\`npm run setup\` stores it there), or run \`ant auth login\`, ` +
         `or run REFRAME=off to publish cached rewrites only. (${err.message})`,
       { fatal: true },
     )
@@ -86,7 +88,7 @@ function anthropicCaller(provider) {
 }
 
 function openaiCaller(provider) {
-  const key = process.env[provider.apiKeyEnv]
+  const { key } = resolveKey(provider.apiKeyEnv)
   const url = provider.baseUrl.replace(/\/+$/, "") + "/chat/completions"
   return async (system, user) => {
     let res

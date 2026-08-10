@@ -31,6 +31,7 @@ import {
   log,
 } from "@clack/prompts"
 import { parseCalendar } from "./date-check.mjs"
+import { resolveKey } from "./credentials.mjs"
 
 const HERE = import.meta.dirname
 const CONFIG = join(HERE, "wiki-site.config.json")
@@ -319,16 +320,9 @@ if (cal.termStart && cal.termEnd) {
 
 // ── The API key ──
 const keyEnv = provider.apiKeyEnv
-let haveKey = Boolean(process.env[keyEnv])
-if (!haveKey && process.platform === "darwin") {
-  try {
-    execFileSync("security", ["find-generic-password", "-s", keyEnv, "-w"], { stdio: "ignore" })
-    haveKey = true
-    log.success(`Found ${keyEnv} in your Keychain.`)
-  } catch {
-    /* not stored yet */
-  }
-}
+const found = resolveKey(keyEnv)
+let haveKey = Boolean(found.key)
+if (haveKey && found.where !== "the environment") log.success(`Found ${keyEnv} in ${found.where}.`)
 if (!haveKey) {
   const store = need(
     await confirm({
@@ -376,19 +370,8 @@ const runNow = need(
 
 if (runNow) {
   if (!haveKey) process.env.REFRAME = "off"
-  if (process.platform === "darwin" && !process.env[keyEnv]) {
-    try {
-      process.env[keyEnv] = execFileSync(
-        "security",
-        ["find-generic-password", "-s", keyEnv, "-w"],
-        {
-          encoding: "utf8",
-        },
-      ).trim()
-    } catch {
-      /* handled above */
-    }
-  }
+  // resolveKey exports what it finds, so the sync child inherits the key.
+  resolveKey(keyEnv)
   const code = await new Promise((res) =>
     spawn(process.execPath, [join(HERE, "sync.mjs")], { stdio: "inherit", cwd: HERE }).on(
       "close",
