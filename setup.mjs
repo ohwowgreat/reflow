@@ -53,6 +53,12 @@ const need = (value) => {
 
 // A course vault is a directory holding CLAUDE.md beside a wiki/ folder. Look
 // where people actually keep them rather than making anyone type a path.
+//
+// Two levels deep under each root, because vaults are routinely one folder
+// further in than you would guess (Documents/Vaults/Courses, Documents/Code
+// Projects/thing/vault). Depth is capped at two and hidden folders are skipped,
+// so this stays a fast scan of a handful of directories rather than a search of
+// the whole disk.
 async function findVaults() {
   const roots = [
     homedir(),
@@ -60,17 +66,23 @@ async function findVaults() {
     join(homedir(), "Documents", "Vaults"),
     join(homedir(), "Documents", "Obsidian"),
     dirname(HERE),
+    process.cwd(),
   ]
   const found = new Set()
-  for (const root of roots) {
+  const isVault = async (dir) =>
+    (await exists(join(dir, "wiki"))) && (await exists(join(dir, "CLAUDE.md")))
+
+  const scan = async (root, depth) => {
     for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
-      if (!entry.isDirectory() || entry.name.startsWith(".")) continue
+      if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "node_modules")
+        continue
       const dir = join(root, entry.name)
-      if ((await exists(join(dir, "wiki"))) && (await exists(join(dir, "CLAUDE.md"))))
-        found.add(join(dir, "wiki"))
+      if (await isVault(dir)) found.add(join(dir, "wiki"))
+      else if (depth > 0) await scan(dir, depth - 1)
     }
   }
-  return [...found]
+  for (const root of new Set(roots)) await scan(root, 1)
+  return [...found].sort()
 }
 
 // Courses are wiki/classes/<code>/, and each carries an overview page whose

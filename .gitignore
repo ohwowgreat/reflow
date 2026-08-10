@@ -1,5 +1,8 @@
 # Dependencies & build output — the CI installs from package-lock and runs the build.
-node_modules/
+# Bare name, not node_modules/ : a trailing slash matches only real
+# directories, so a symlinked node_modules slips through and gets
+# committed, which breaks the host's own install step.
+node_modules
 public/
 .quartz-cache/
 *.tsbuildinfo
