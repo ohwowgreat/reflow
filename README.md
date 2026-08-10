@@ -97,15 +97,26 @@ npm test
 
 The suite is mutation-checked: deliberately loosening the allowlist, stopping the teacher-notes strip at the next heading, dropping the holiday check, or letting withheld links survive each turns it red.
 
+### The deployed half
+
+The password gate is Vercel Edge Middleware, so it does not exist until the site is deployed. Nothing you run locally touches it. Once the site is up:
+
+```bash
+./verify-deployment.sh https://your-site.vercel.app
+```
+
+It checks the unauthenticated surface (every route redirects, no content leaks, external redirect targets are rejected), then signs in and checks cookie hygiene, that the cookie carries an HMAC rather than your password, that wrong passwords are refused, and that signing out clears the session. Your password is read with `read -s`, so it never reaches argv, the process list, or your shell history — nobody else needs it to confirm the site is safe.
+
+**Run this before you give the address to students.** A green run is the difference between believing the gate works and knowing it.
+
 ### The manual half
 
-These need a real vault and a real deploy, so run them once after setup:
+These need a real vault, so run them once after setup:
 
 1. Running `node sync.mjs` twice with no vault changes is a byte-identical no-op (all pages from cache, no model spend).
 2. `npx quartz build` succeeds and the local preview serves.
-3. With the gate on and no `SITE_PASSWORD`, the deployed site returns 503, not content.
-4. A page in `skipReframe` still gets the tripwires: plant "this vault" in one and confirm the ⚠, because "already in student voice" is a claim the engine verifies rather than trusts.
-5. Read the `content/` diff of your first real sync before pushing. The diff is the last line of defense and the only one that catches a page that is safe but wrong.
+3. A page in `skipReframe` still gets the tripwires: plant "this vault" in one and confirm the ⚠, because "already in student voice" is a claim the engine verifies rather than trusts.
+4. Read the `content/` diff of your first real sync before pushing. The diff is the last line of defense and the only one that catches a page that is safe but wrong.
 
 ## What this template deliberately does not do
 
