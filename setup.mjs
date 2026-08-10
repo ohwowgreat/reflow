@@ -180,7 +180,14 @@ s.stop(`Found ${courses.length} course${courses.length === 1 ? "" : "s"}`)
 
 let chosen = courses
 if (courses.length) {
-  const prevDirs = new Set((prev.courses ?? []).map((c) => c.dir))
+  // Pre-select what the teacher chose last time, but only if that answer can
+  // still apply. On a first run `prev` is the shipped placeholder, whose fake
+  // "classes/example-course" matches nothing real: without this guard the
+  // picker opened with every box empty, and pressing Enter — the natural way
+  // to say "yes, all of them" — saved a site with zero courses. Same trap if
+  // the teacher renames a course folder and re-runs setup.
+  const prevDirs = isPlaceholder ? new Set() : new Set((prev.courses ?? []).map((c) => c.dir))
+  const carried = courses.filter((c) => prevDirs.has(c.dir)).map((c) => c.dir)
   const picked = need(
     await multiselect({
       message: "Which courses does this site publish?",
@@ -189,9 +196,7 @@ if (courses.length) {
         label: c.name,
         hint: c.cohort ?? c.dir,
       })),
-      initialValues: prevDirs.size
-        ? courses.filter((c) => prevDirs.has(c.dir)).map((c) => c.dir)
-        : courses.map((c) => c.dir),
+      initialValues: carried.length ? carried : courses.map((c) => c.dir),
       required: false,
     }),
   )
@@ -391,15 +396,30 @@ if (runNow) {
   }
 }
 
+// A teacher who has just finished setup has nothing published yet, because
+// nothing publishes by default. The old version of this box listed four
+// commands and none of them was the one that fixes that, so the honest next
+// step depends on where they actually are.
+const publicCount = (
+  await Promise.all(
+    (await readdir(vault, { recursive: true }))
+      .filter((f) => typeof f === "string" && f.endsWith(".md"))
+      .map((f) => readFile(join(vault, f), "utf8").catch(() => "")),
+  )
+).filter((t) => /^publish:\s*public\s*$/m.test(t)).length
+
 note(
   [
+    publicCount
+      ? `Open the app:    npm run app        (${publicCount} page(s) already public)`
+      : "Open the app:    npm run app",
     "Preview it:      npm start",
-    "Rebuild later:   node sync.mjs",
     "Check the setup: npm run doctor",
     "Publish daily:   ./install-autosync.sh",
     "",
-    "Nothing reaches students until a page says `publish: public`",
-    "in your vault, and you are the only one who writes that.",
+    publicCount
+      ? "Nothing reaches students until you say so, page by page, in the app."
+      : "Nothing is published yet, which is the default. Open the app to read\neach page as a student would and choose what they see.",
   ].join("\n"),
   "What next",
 )

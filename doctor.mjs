@@ -90,7 +90,7 @@ if (cfg) {
       warn(
         "Published pages",
         "no page is marked `publish: public`, so the site would be empty",
-        "In your vault, add `publish: public` to the frontmatter of each page students should see.",
+        "Run `npm run app`, read each page as a student would, and click to publish the ones they should see.",
       )
     else ok("Published pages", `${pub} of ${files.length} marked \`publish: public\``)
 

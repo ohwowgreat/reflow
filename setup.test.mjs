@@ -9,6 +9,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { writeFile, mkdtemp } from "node:fs/promises"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { loadConfig } from "./config.mjs"
@@ -92,5 +93,51 @@ test("the shipped placeholder config is rejected, so setup is not optional", asy
   await assert.rejects(
     () => loadWritten(wizardConfig({ vault: "/ABSOLUTE/PATH/TO/your-vault/wiki" })),
     /placeholder path/,
+  )
+})
+
+// ── The course picker's pre-selection ───────────────────────────────────────
+
+// Extracted from setup.mjs so the branch can be tested; the wizard's own line
+// is `initialValues: carried.length ? carried : courses.map(...)`.
+const preselect = (found, prevCourses, isPlaceholder) => {
+  const prevDirs = isPlaceholder ? new Set() : new Set((prevCourses ?? []).map((c) => c.dir))
+  const carried = found.filter((c) => prevDirs.has(c.dir)).map((c) => c.dir)
+  return carried.length ? carried : found.map((c) => c.dir)
+}
+
+const FOUND = [{ dir: "classes/artdes" }, { dir: "classes/wos" }]
+const SHIPPED = [{ dir: "classes/example-course" }]
+
+test("first run pre-selects every course found, not the placeholder's fake one", () => {
+  // The bug this replaces: the shipped config names "classes/example-course",
+  // which matches nothing real, so the picker opened with every box empty. A
+  // teacher pressing Enter — the natural way to say "yes, all of them" — saved
+  // a site with zero courses, and only found out from `doctor` later.
+  assert.deepEqual(preselect(FOUND, SHIPPED, true), ["classes/artdes", "classes/wos"])
+})
+
+test("re-running setup keeps the courses the teacher actually chose", () => {
+  // The whole point of the pre-selection: a teacher who publishes one of two
+  // courses must not have the other silently switched back on.
+  assert.deepEqual(preselect(FOUND, [{ dir: "classes/wos" }], false), ["classes/wos"])
+})
+
+test("renamed course folders fall back to everything rather than nothing", () => {
+  // Same empty-picker trap by another route: the old answer no longer matches
+  // any real folder, so it cannot be carried forward.
+  assert.deepEqual(preselect(FOUND, [{ dir: "classes/old-name" }], false), [
+    "classes/artdes",
+    "classes/wos",
+  ])
+})
+
+test("setup.mjs uses this branch, so the tests above are not testing themselves", () => {
+  const src = readFileSync(new URL("./setup.mjs", import.meta.url), "utf8")
+  assert.match(src, /isPlaceholder \? new Set\(\)/, "the placeholder guard should be in setup.mjs")
+  assert.match(
+    src,
+    /carried\.length \? carried :/,
+    "the empty-carry fallback should be in setup.mjs",
   )
 })
