@@ -118,6 +118,22 @@ These need a real vault, so run them once after setup:
 3. A page in `skipReframe` still gets the tripwires: plant "this vault" in one and confirm the ⚠, because "already in student voice" is a claim the engine verifies rather than trusts.
 4. Read the `content/` diff of your first real sync before pushing. The diff is the last line of defense and the only one that catches a page that is safe but wrong.
 
+## Measuring a pilot
+
+```bash
+npm run pilot          # both gates
+npm run pilot edits    # edit rate only
+npm run pilot tokens   # token spend only
+```
+
+Two of the concierge-pilot gates cannot be reconstructed after the fact, so the instrumentation has to be in place before the first onboarding:
+
+**Edit rate** — "teachers materially edit under 30% of generated plans" needs the AI's draft recorded _before_ the teacher touched it. The vault's git history is that record, but only if the ingest commits its own output first, with a `Pilot-Draft: true` trailer. The generated `CLAUDE.md` instructs the agent to do exactly that. Approving a page (adding `publish: public`) is explicitly **not** counted as an edit; it is the approval step the whole design depends on.
+
+**Token spend** — "under $100 per teacher" is summed from two places: the Claude Code transcripts for the vault (the ingest, which is most of the cost) and `pilot-usage.jsonl`, which the engine appends to on every sync.
+
+When either gate cannot be measured, the report says so instead of printing a flattering zero. A `$0.00` total with no data reads as `NOT MEASURABLE`, not as a pass.
+
 ## What this template deliberately does not do
 
 No analytics. No student accounts or PII anywhere in the pipeline. No auto-publishing of images (the `hero:` key is a manual, rights-checked act). No publishing of anything a human did not mark public.

@@ -70,10 +70,18 @@ function anthropicCaller(provider) {
     if (res.stop_reason === "refusal")
       throw new ProviderError(`model refused (${res.stop_details?.category ?? "no category"})`)
     if (res.stop_reason === "max_tokens") throw new ProviderError("rewrite hit max_tokens")
-    return res.content
-      .filter((b) => b.type === "text")
-      .map((b) => b.text)
-      .join("")
+    return {
+      text: res.content
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join(""),
+      usage: {
+        input: res.usage?.input_tokens ?? 0,
+        output: res.usage?.output_tokens ?? 0,
+        cacheWrite: res.usage?.cache_creation_input_tokens ?? 0,
+        cacheRead: res.usage?.cache_read_input_tokens ?? 0,
+      },
+    }
   }
 }
 
@@ -121,6 +129,16 @@ function openaiCaller(provider) {
     if (choice?.finish_reason === "length") throw new ProviderError("rewrite hit max_tokens")
     const text = choice?.message?.content
     if (typeof text !== "string" || !text.trim()) throw new ProviderError("empty completion")
-    return text
+    // OpenAI-compatible servers report prompt/completion; many local ones omit
+    // usage entirely, so every field falls back to zero rather than undefined.
+    return {
+      text,
+      usage: {
+        input: data.usage?.prompt_tokens ?? 0,
+        output: data.usage?.completion_tokens ?? 0,
+        cacheWrite: 0,
+        cacheRead: data.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+      },
+    }
   }
 }

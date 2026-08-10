@@ -147,6 +147,9 @@ const reframeStats = await reframeAll(
   pages.filter((p) => !skipReframe.has(p.rel)),
   {
     cachePath: join(import.meta.dirname, "reframe-cache.json"),
+    // Per-call token spend, appended for pilot.mjs to price. Without this the
+    // "under $100 per teacher" gate cannot be answered after the fact.
+    usagePath: join(import.meta.dirname, "pilot-usage.jsonl"),
     provider: cfg.provider,
     spelling: cfg.site.spelling,
     extraMarkers: cfg.leakMarkers,

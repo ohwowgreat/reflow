@@ -15,7 +15,7 @@
 // review surface for every rewrite before it is pushed.
 
 import { createHash } from "node:crypto"
-import { readFile, writeFile } from "node:fs/promises"
+import { readFile, writeFile, appendFile } from "node:fs/promises"
 import { makeCaller, providerId, ProviderError } from "./providers.mjs"
 
 // Bump when the SYSTEM prompt changes — invalidates every cache entry, forcing
@@ -180,7 +180,7 @@ async function pool(items, limit, fn) {
   return results
 }
 
-function defaultCall(provider, system) {
+function defaultCall(provider, system, onUsage) {
   const call = makeCaller(provider)
   return async (rel, body, fixNote) => {
     let user = `Page path: ${rel}\n\n<page>\n${body}\n</page>`
@@ -189,9 +189,26 @@ function defaultCall(provider, system) {
         `\n\nYour previous rewrite had these problems — produce a corrected rewrite:\n` +
         fixNote.map((p) => `- ${p}`).join("\n")
     }
-    const text = await call(system, user)
+    const result = await call(system, user)
+    // Test stubs may return a bare string; real providers return {text, usage}.
+    const text = typeof result === "string" ? result : result.text
+    if (onUsage && typeof result === "object" && result.usage)
+      onUsage({ rel, retry: Boolean(fixNote), ...result.usage })
     return text.replace(/^```(?:markdown)?\n([\s\S]*?)\n```\s*$/m, "$1").trim() + "\n"
   }
+}
+
+// Per-call token records, appended to pilot-usage.jsonl. This is the only
+// place the engine's own model spend is written down; without it the pilot's
+// "under $100 per teacher" gate cannot be answered in December, because
+// nothing else records what a sync cost.
+async function recordUsage(path, provider, rows) {
+  if (!rows.length) return
+  const stamp = new Date().toISOString()
+  const lines = rows.map((r) =>
+    JSON.stringify({ ts: stamp, stage: "reframe", model: provider.model, ...r }),
+  )
+  await appendFile(path, lines.join("\n") + "\n")
 }
 
 // Rewrite every page body in `pages` (array of {rel, body}) in place.
@@ -237,13 +254,14 @@ export async function reframeAll(pages, opts) {
     )
 
   const kept = []
+  const usageRows = []
   if (misses.length && disabled) {
     for (const { page } of misses) kept.push(page.rel)
     log(`reframe: REFRAME=off — ${misses.length} changed page(s) published WITHOUT the`)
     log(`  student-voice rewrite (deterministic filter only). Re-run with credentials:`)
     for (const rel of kept) log(`    ${rel}`)
   } else if (misses.length) {
-    const call = opts.call ?? defaultCall(provider, system)
+    const call = opts.call ?? defaultCall(provider, system, (u) => usageRows.push(u))
     let done = 0
     await pool(misses, CONCURRENCY, async ({ page, hash }) => {
       let output, problems
@@ -277,6 +295,8 @@ export async function reframeAll(pages, opts) {
       log(`reframe: ${done}/${misses.length} ${page.rel}`)
     })
   }
+
+  if (opts.usagePath) await recordUsage(opts.usagePath, provider, usageRows)
 
   // Prune entries for pages that no longer publish, and persist.
   const current = new Set(pages.map((p) => p.rel))

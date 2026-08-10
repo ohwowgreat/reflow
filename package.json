@@ -21,7 +21,8 @@
     "setup": "node setup.mjs",
     "doctor": "node doctor.mjs",
     "start": "npx quartz build --serve",
-    "sync": "node sync.mjs"
+    "sync": "node sync.mjs",
+    "pilot": "node pilot.mjs"
   },
   "engines": {
     "npm": ">=10.9.2",
