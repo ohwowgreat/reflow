@@ -100,6 +100,44 @@ for bad in wrong admin ""; do
 done
 
 echo
+echo "── What students actually see ──"
+# The gate proves nobody unauthorized gets in. This proves that what the
+# authorized reader gets is the student version, not the teacher's page. It has
+# to run behind the session, which is why nobody without the password can
+# confirm it for you.
+#
+# Every page, not a sample: the one page nobody thought to check is exactly
+# where a teacher-only line survives. The site's own search index lists them.
+PAGES=$(curl -s -m 25 -b "$JAR" "$URL/static/contentIndex.json" \
+        | tr ',' '\n' | sed -n 's/.*"slug":"\([^"]*\)".*/\1/p' | sort -u)
+[ -z "$PAGES" ] && PAGES=$(curl -s -m 25 -b "$JAR" "$URL/sitemap.xml" \
+        | sed -n 's/.*<loc>\(.*\)<\/loc>.*/\1/p' | sed "s|^$URL/||" | sort -u)
+
+if [ -z "$PAGES" ]; then
+  no "could not list the site's pages, so their content was not checked"
+else
+  n=0; leaked=""
+  for slug in $PAGES; do
+    n=$((n + 1))
+    body=$(curl -s -m 25 -b "$JAR" "$URL/$slug")
+    # Case-insensitive: phrases that have no innocent reading on a course page.
+    for phrase in "Teacher notes" "Teacher brings" "publish: public" "this vault" "withheld"; do
+      printf '%s' "$body" | grep -qiF -- "$phrase" && leaked="$leaked
+      $slug: \"$phrase\""
+    done
+    # Case-sensitive: as acronyms these are wiki bookkeeping, but "proposed" and
+    # "the human figure" are ordinary English. A check that cries wolf on real
+    # course prose is worse than no check, because people stop reading it.
+    for phrase in TBC PROPOSED; do
+      printf '%s' "$body" | grep -qF -- "$phrase" && leaked="$leaked
+      $slug: \"$phrase\""
+    done
+  done
+  [ -z "$leaked" ] && ok "no teacher-only text on any of the $n published pages" \
+                   || no "teacher-only text is visible:$leaked"
+fi
+
+echo
 echo "── Signing out ──"
 curl -s -o /dev/null -D "$JAR".hdr -m 25 -b "$JAR" "$URL/logout" >/dev/null
 grep -i '^set-cookie:' "$JAR".hdr | grep -qi 'Max-Age=0' && ok "sign-out clears the session cookie" \

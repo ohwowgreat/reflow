@@ -121,7 +121,7 @@ The password gate is Vercel Edge Middleware, so it does not exist until the site
 ./verify-deployment.sh https://your-site.vercel.app
 ```
 
-It checks the unauthenticated surface (every route redirects, no content leaks, external redirect targets are rejected), then signs in and checks cookie hygiene, that the cookie carries an HMAC rather than your password, that wrong passwords are refused, and that signing out clears the session. Your password is read with `read -s`, so it never reaches argv, the process list, or your shell history — nobody else needs it to confirm the site is safe.
+It checks the unauthenticated surface (every route redirects, no content leaks, external redirect targets are rejected), then signs in and checks cookie hygiene, that the cookie carries an HMAC rather than your password, that wrong passwords are refused, and that signing out clears the session. Then, signed in, it reads **every published page** and fails if any teacher-only phrasing is visible on it. That last check can only run behind the password, which is why nobody else can do it for you. Your password is read with `read -s`, so it never reaches argv, the process list, or your shell history — nobody else needs it to confirm the site is safe.
 
 **Run this before you give the address to students.** A green run is the difference between believing the gate works and knowing it.
 
