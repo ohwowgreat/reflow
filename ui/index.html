@@ -442,6 +442,42 @@
         background: var(--bg);
         color: var(--text-primary);
       }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .field label {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+      .input {
+        width: 100%;
+        box-sizing: border-box;
+        font: inherit;
+        font-size: 13px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg);
+        color: var(--text-primary);
+        outline: none;
+      }
+      .input:focus {
+        border-color: var(--accent);
+      }
+      .filebar {
+        display: grid;
+        grid-template-columns: minmax(160px, 1fr) auto auto;
+        gap: 8px;
+        margin: 16px 0 12px;
+      }
+      @media (max-width: 620px) {
+        .filebar {
+          grid-template-columns: 1fr;
+        }
+      }
       .logbox {
         background: var(--surface);
         border: 1px solid var(--border);
@@ -599,6 +635,9 @@
         sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
         moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
         ext: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+        plus: '<path d="M12 5v14M5 12h14"/>',
+        down: '<path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/>',
+        trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/>',
       }
       const icon = (name, size = 14) =>
         el("span", {
@@ -709,6 +748,146 @@
         })
       }
 
+      function courseDialog() {
+        const root = $("#modalRoot")
+        const name = el("input", { className: "input", placeholder: "e.g. Modern Art" })
+        const code = el("input", { className: "input mono", placeholder: "modern-art" })
+        const cohort = el("input", { className: "input", placeholder: "e.g. Grade 11" })
+        const type = el("select", { className: "input" }, [
+          el("option", { value: "seminar", textContent: "Seminar or classroom course" }),
+          el("option", { value: "studio", textContent: "Studio or project course" }),
+        ])
+        let codeTouched = false
+        code.oninput = () => (codeTouched = true)
+        name.oninput = () => {
+          if (!codeTouched)
+            code.value = name.value
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "")
+        }
+        const close = () => root.replaceChildren()
+        const create = el("button", { className: "btn press", textContent: "Create course" })
+        create.onclick = async () => {
+          create.disabled = true
+          setLabel(create, "Creating…")
+          try {
+            const result = await post("/api/courses", {
+              name: name.value,
+              code: code.value,
+              cohort: cohort.value,
+              type: type.value,
+            })
+            close()
+            await refresh()
+            nav({ name: "course", dir: result.course.dir })
+          } catch (e) {
+            create.disabled = false
+            setLabel(create, "Create course")
+            alert(e.message)
+          }
+        }
+        const field = (label, control, help) =>
+          el("div", { className: "field" }, [
+            el("label", { textContent: label }),
+            control,
+            help
+              ? el("span", {
+                  style: "font-size:10px;color:var(--text-tertiary)",
+                  textContent: help,
+                })
+              : null,
+          ])
+        const box = el(
+          "div",
+          { className: "modal", role: "dialog", onclick: (e) => e.stopPropagation() },
+          [
+            el("p", {
+              style: "margin:0;font-size:14px;font-weight:600",
+              textContent: "Create a course",
+            }),
+            el("p", {
+              style: "margin:2px 0 16px;font-size:12px;color:var(--text-secondary)",
+              textContent:
+                "This creates private planning folders, an overview, an assessment register, and places for lessons, units, and source files.",
+            }),
+            el("div", { style: "display:flex;flex-direction:column;gap:10px" }, [
+              field("Course name", name),
+              field(
+                "Short code",
+                code,
+                "Used in filenames and links. Lowercase letters, numbers, and hyphens only.",
+              ),
+              field("Year or group (optional)", cohort),
+              field("Course style", type),
+            ]),
+            el("p", {
+              style: "margin:14px 0;font-size:11px;color:var(--text-tertiary)",
+              textContent: "Nothing is published when the course is created.",
+            }),
+            el("div", { style: "display:flex;gap:8px;justify-content:flex-end" }, [
+              el("button", { className: "btn ghost press", textContent: "Cancel", onclick: close }),
+              create,
+            ]),
+          ],
+        )
+        box.setAttribute("aria-modal", "true")
+        root.append(el("div", { className: "backdrop", onclick: close }, [box]))
+        name.focus()
+      }
+
+      function trashCourseDialog(course) {
+        const root = $("#modalRoot")
+        const typed = el("input", { className: "input", placeholder: course.name })
+        const remove = el("button", {
+          className: "btn danger press",
+          textContent: "Move to Trash",
+          disabled: true,
+        })
+        typed.oninput = () => (remove.disabled = typed.value !== course.name)
+        const close = () => root.replaceChildren()
+        remove.onclick = async () => {
+          remove.disabled = true
+          setLabel(remove, "Moving…")
+          try {
+            await post("/api/courses/trash", { code: course.dir.split("/").pop() })
+            close()
+            view = { name: "dashboard" }
+            await refresh()
+          } catch (e) {
+            remove.disabled = false
+            setLabel(remove, "Move to Trash")
+            alert(e.message)
+          }
+        }
+        const box = el(
+          "div",
+          { className: "modal", role: "alertdialog", onclick: (e) => e.stopPropagation() },
+          [
+            el("p", {
+              style: "margin:0;font-size:14px;font-weight:600",
+              textContent: `Remove ${course.name}?`,
+            }),
+            el("p", {
+              style: "margin:4px 0 14px;font-size:12px;color:var(--text-secondary)",
+              textContent:
+                "Its planning pages and source materials will move to the vault’s .trash folder, where they can be recovered. Students keep seeing the current site until you build and put the change online.",
+            }),
+            el("div", { className: "field" }, [
+              el("label", { textContent: `Type “${course.name}” to confirm` }),
+              typed,
+            ]),
+            el("div", { style: "display:flex;gap:8px;justify-content:flex-end;margin-top:16px" }, [
+              el("button", { className: "btn ghost press", textContent: "Cancel", onclick: close }),
+              remove,
+            ]),
+          ],
+        )
+        box.setAttribute("aria-modal", "true")
+        root.append(el("div", { className: "backdrop", onclick: close }, [box]))
+        typed.focus()
+      }
+
       // ── Data refresh that keeps the reader's place ──
       async function refresh() {
         const y = window.scrollY
@@ -760,9 +939,21 @@
         side.append(
           el("div", { className: "side-group eyebrow", textContent: "Workspace" }),
           item("Dashboard", icon("dash"), { name: "dashboard" }),
-          item("Materials", icon("folder"), { name: "materials" }),
+          item("Files", icon("folder"), { name: "materials" }),
           item("Publish", icon("send"), { name: "publish" }),
-          el("div", { className: "side-group eyebrow", textContent: "Courses" }),
+          el("div", { className: "side-group eyebrow", style: "display:flex;align-items:center" }, [
+            el("span", { style: "flex:1", textContent: "Courses" }),
+            el(
+              "button",
+              {
+                className: "iconbtn press",
+                style: "min-width:24px;min-height:24px",
+                title: "Create a course",
+                onclick: courseDialog,
+              },
+              [icon("plus", 12)],
+            ),
+          ]),
         )
         for (const c of S.data.courses) {
           const hue = colorOf(c.dir)
@@ -790,7 +981,7 @@
         $("#tabbar").replaceChildren(
           ...[
             ["Dashboard", "dash", "dashboard"],
-            ["Materials", "folder", "materials"],
+            ["Files", "folder", "materials"],
             ["Publish", "send", "publish"],
           ].map(([label, ic, name]) =>
             el(
@@ -1128,6 +1319,21 @@
                   textContent: c.cohort,
                 })
               : null,
+            dir !== "shared"
+              ? el(
+                  "button",
+                  {
+                    className: "btn ghost press",
+                    style: "margin-left:auto;padding:6px 10px",
+                    title: "Course settings",
+                    onclick: () => trashCourseDialog(c),
+                  },
+                  [
+                    icon("trash", 13),
+                    el("span", { style: "margin-left:6px", textContent: "Remove course" }),
+                  ],
+                )
+              : null,
           ]),
           el("p", {
             className: "sub",
@@ -1353,15 +1559,33 @@
         readBtn.onclick()
       }
 
-      // ── Materials ──
+      // ── Files ──
       function renderMaterials(m) {
         m.replaceChildren(
-          el("h1", { className: "pg", textContent: "Materials" }),
-          el("p", {
-            className: "sub",
-            textContent:
-              "Syllabuses, schedules, old plans, readings. Files here are never changed and never published.",
-          }),
+          el("div", { style: "display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap" }, [
+            el("div", { style: "flex:1;min-width:220px" }, [
+              el("h1", { className: "pg", textContent: "Files" }),
+              el("p", {
+                className: "sub",
+                style: "margin-bottom:0",
+                textContent: "Find every planning page and source file in one place.",
+              }),
+            ]),
+            el("button", { className: "btn ghost press", onclick: courseDialog }, [
+              icon("plus", 13),
+              el("span", { style: "margin-left:6px", textContent: "New course" }),
+            ]),
+          ]),
+        )
+
+        const planning = reviewable()
+        m.append(
+          el("div", { className: "stats", style: "margin:20px 0 16px" }, [
+            statCard("Planning pages", planning.length, "editable", null, 0),
+            statCard("Source files", S.data.materials.length, "originals", null, 1),
+            statCard("Lessons", planning.filter((p) => p.kind === "lesson").length, null, null, 2),
+            statCard("Courses", S.data.courses.length, null, null, 3),
+          ]),
         )
 
         const sel = el("select", { className: "sel" })
@@ -1388,52 +1612,152 @@
         }
         input.onchange = () => uploadFiles(input.files, sel.value, zone)
 
-        m.append(
-          el("div", { style: "display:flex;align-items:center;gap:10px;margin-bottom:10px" }, [
-            el("span", {
-              style: "font-size:12px;color:var(--text-secondary)",
-              textContent: "Add to:",
-            }),
-            sel,
-          ]),
+        const uploader = el("div", { className: "card", style: "margin-bottom:18px" }, [
+          el(
+            "div",
+            { style: "display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap" },
+            [
+              el("div", { style: "flex:1" }, [
+                el("p", {
+                  style: "margin:0;font-size:13px;font-weight:600",
+                  textContent: "Add source materials",
+                }),
+                el("p", {
+                  style: "margin:1px 0 0;font-size:11px;color:var(--text-tertiary)",
+                  textContent: "Originals stay private and are never published directly.",
+                }),
+              ]),
+              el("span", {
+                style: "font-size:11px;color:var(--text-secondary)",
+                textContent: "Add to",
+              }),
+              sel,
+            ],
+          ),
           zone,
           input,
-        )
+        ])
+        m.append(uploader)
 
-        if (!S.data.materials.length) {
-          m.append(
-            el("p", { className: "empty", style: "margin-top:20px", textContent: "No files yet." }),
+        const search = el("input", {
+          className: "input",
+          type: "search",
+          placeholder: "Search filenames, page titles, or paths…",
+        })
+        const scope = el("select", { className: "sel" }, [
+          el("option", { value: "all", textContent: "All files" }),
+          el("option", { value: "planning", textContent: "Planning pages" }),
+          el("option", { value: "source", textContent: "Source materials" }),
+        ])
+        const courseFilter = el("select", { className: "sel" }, [
+          el("option", { value: "all", textContent: "All courses" }),
+        ])
+        for (const c of S.data.courses)
+          courseFilter.append(el("option", { value: c.dir, textContent: c.name }))
+        courseFilter.append(el("option", { value: "shared", textContent: "Shared" }))
+        const results = el("div")
+        const draw = () => {
+          const q = search.value.trim().toLowerCase()
+          const wanted = courseFilter.value
+          const rows = []
+          if (scope.value !== "source")
+            for (const p of planning) {
+              const course = p.course ?? "shared"
+              if (wanted !== "all" && course !== wanted) continue
+              if (q && !`${p.title} ${p.rel}`.toLowerCase().includes(q)) continue
+              rows.push({
+                scope: "planning",
+                title: p.title,
+                rel: p.rel,
+                course,
+                meta: KIND_LABEL[p.kind] ?? "Page",
+                page: p,
+              })
+            }
+          if (scope.value !== "planning")
+            for (const f of S.data.materials) {
+              const course =
+                S.data.courses.find((c) => c.dir.endsWith("/" + f.course))?.dir ?? "shared"
+              if (wanted !== "all" && course !== wanted) continue
+              if (q && !f.rel.toLowerCase().includes(q)) continue
+              rows.push({
+                scope: "source",
+                title: f.name ?? f.rel.split("/").pop(),
+                rel: f.rel,
+                course,
+                meta: `${(f.ext || "file").toUpperCase()} · ${fmtSize(f.size)}`,
+                file: f,
+              })
+            }
+          results.replaceChildren()
+          results.append(
+            el("p", {
+              className: "eyebrow",
+              style: "margin:0 0 8px",
+              textContent: `${rows.length} result${rows.length === 1 ? "" : "s"}`,
+            }),
           )
-          return
-        }
-        const groups = new Map()
-        for (const f of S.data.materials) {
-          if (!groups.has(f.course)) groups.set(f.course, [])
-          groups.get(f.course).push(f)
-        }
-        for (const [courseDir, files] of groups) {
-          const full = S.data.courses.find((c) => c.dir.endsWith("/" + courseDir))
-          const hue = full ? colorOf(full.dir) : SHARED.color
-          m.append(
-            el(
-              "p",
-              {
-                className: "eyebrow",
-                style: "margin:22px 0 8px;display:flex;align-items:center;gap:6px",
-              },
-              [
-                el("span", { style: `width:7px;height:7px;border-radius:50%;background:${hue}` }),
-                el("span", { textContent: full ? full.name : "Shared" }),
-                el("span", {
-                  className: "mono",
-                  style: "letter-spacing:0;text-transform:none;color:var(--text-tertiary)",
-                  textContent: `· ${files.length}`,
-                }),
-              ],
-            ),
-          )
+          if (!rows.length)
+            return results.append(
+              el("p", { className: "empty", textContent: "No files match these filters." }),
+            )
           const list = el("div", { style: "display:flex;flex-direction:column;gap:8px" })
-          files.forEach((f, i) =>
+          rows.forEach((r, i) => {
+            const course = S.data.courses.find((c) => c.dir === r.course)
+            const hue = colorOf(r.course)
+            const actions = []
+            if (r.scope === "planning")
+              actions.push(
+                el("button", {
+                  className: "btn ghost press",
+                  style: "padding:5px 9px",
+                  textContent: "Open",
+                  onclick: () => {
+                    open.add(r.rel)
+                    nav({ name: "course", dir: r.course })
+                  },
+                }),
+              )
+            else {
+              actions.push(
+                el(
+                  "a",
+                  {
+                    className: "btn ghost press",
+                    style: "padding:5px 9px;text-decoration:none",
+                    href: "/api/material?rel=" + encodeURIComponent(r.rel),
+                    title: "Download the original",
+                  },
+                  [
+                    icon("down", 12),
+                    el("span", { style: "margin-left:5px", textContent: "Download" }),
+                  ],
+                ),
+              )
+              actions.push(
+                el(
+                  "button",
+                  {
+                    className: "iconbtn press",
+                    title: "Move file to Trash",
+                    onclick: async () => {
+                      if (
+                        !(await confirmDialog({
+                          title: `Move “${r.title}” to Trash?`,
+                          body: "The original moves to the vault’s .trash/files folder and can be recovered.",
+                          confirmLabel: "Move to Trash",
+                          danger: true,
+                        }))
+                      )
+                        return
+                      await post("/api/materials/trash", { rel: r.rel })
+                      await refresh()
+                    },
+                  },
+                  [icon("trash", 12)],
+                ),
+              )
+            }
             list.append(
               el(
                 "div",
@@ -1443,21 +1767,36 @@
                 },
                 [
                   el("span", {
-                    style: "flex:1;font-weight:500;word-break:break-all",
-                    textContent: f.rel.split("/").slice(1).join("/") || f.rel,
+                    style: `width:7px;height:7px;border-radius:50%;background:${hue};flex:none`,
                   }),
+                  el("div", { style: "flex:1;min-width:0" }, [
+                    el("p", {
+                      style:
+                        "margin:0;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis",
+                      textContent: r.title,
+                    }),
+                    el("p", {
+                      className: "mono",
+                      style:
+                        "margin:1px 0 0;font-size:10px;color:var(--text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis",
+                      textContent: r.rel,
+                    }),
+                  ]),
+                  el("span", { className: "chip neutral", textContent: r.meta }),
                   el("span", {
-                    className: "mono",
-                    style: "font-size:11px;color:var(--text-tertiary)",
-                    textContent: fmtSize(f.size),
+                    style: "font-size:11px;color:var(--text-tertiary);display:none",
+                    textContent: course?.name ?? "Shared",
                   }),
-                  el("span", { className: "chip neutral mono", textContent: f.ext || "file" }),
+                  ...actions,
                 ],
               ),
-            ),
-          )
-          m.append(list)
+            )
+          })
+          results.append(list)
         }
+        for (const control of [search, scope, courseFilter]) control.oninput = draw
+        m.append(el("div", { className: "filebar" }, [search, scope, courseFilter]), results)
+        draw()
       }
 
       async function uploadFiles(files, course, zone) {

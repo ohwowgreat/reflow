@@ -24,10 +24,11 @@
 //   POST /api/upload          drop a file into raw/<course>/
 
 import { createServer } from "node:http"
-import { readFile, writeFile, readdir, mkdir, stat, access } from "node:fs/promises"
+import { readFile, writeFile, readdir, mkdir, stat, access, rename } from "node:fs/promises"
 import { join, relative, extname, basename, dirname, normalize as normPath } from "node:path"
 import { spawn, execFileSync } from "node:child_process"
-import { loadConfig } from "./config.mjs"
+import { CONFIG_PATH, loadConfig } from "./config.mjs"
+import { createCourse, trashCourse } from "./course-workspace.mjs"
 import { isPublic, stripTeacherNotes } from "./filter.mjs"
 import { loadCalendar, checkPageDates } from "./date-check.mjs"
 import { leakProblems } from "./reframe.mjs"
@@ -72,6 +73,16 @@ function safeRawPath(course, name) {
   const dir = normPath(join(RAW, String(course)))
   if (!dir.startsWith(RAW + "/")) return null
   return { dir, full: join(dir, clean) }
+}
+
+function safeRawFile(rel) {
+  if (typeof rel !== "string" || !rel || rel.split("/").some((p) => !p || p === "." || p === ".."))
+    return null
+  const course = rel.split("/")[0]
+  if (!COURSE_DIRS.has(course)) return null
+  const full = normPath(join(RAW, rel))
+  if (!full.startsWith(RAW + "/")) return null
+  return full
 }
 
 // ── Vault reading ───────────────────────────────────────────────────────────
@@ -150,8 +161,10 @@ async function materials() {
     out.push({
       rel: relative(RAW, file),
       course: relative(RAW, file).split("/")[0],
+      name: basename(file),
       size: s.size,
       ext: extname(file).slice(1).toLowerCase(),
+      modified: s.mtimeMs,
     })
   }
   return out.sort((a, b) => a.rel.localeCompare(b.rel))
@@ -214,7 +227,11 @@ async function newestMtime(dir) {
 }
 
 async function pipelineStatus() {
-  const vaultT = await newestMtime(VAULT)
+  // Course creation/removal also changes the config. In particular, removal
+  // can make the newest vault mtime go backwards, so the config timestamp must
+  // participate or the app may incorrectly say the old student site is current.
+  const configT = (await stat(CONFIG_PATH).catch(() => null))?.mtimeMs ?? 0
+  const vaultT = Math.max(await newestMtime(VAULT), configT)
   const builtT = await newestMtime(join(HERE, "content"))
   const hasGit = gitHere(["rev-parse", "--is-inside-work-tree"]) === "true"
   const hasRemote = hasGit && Boolean(gitHere(["remote", "get-url", "origin"]))
@@ -341,6 +358,43 @@ const server = createServer(async (req, res) => {
       })
     }
 
+    if (path === "/api/material") {
+      const rel = url.searchParams.get("rel")
+      const full = safeRawFile(rel)
+      if (!full || !(await exists(full))) return json(res, 404, { error: "file not found" })
+      res.writeHead(200, {
+        "content-type": "application/octet-stream",
+        "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(basename(full))}`,
+        "x-content-type-options": "nosniff",
+      })
+      return res.end(await readFile(full))
+    }
+
+    if (req.method === "POST" && path === "/api/courses") {
+      const course = await createCourse({
+        configPath: CONFIG_PATH,
+        cfg,
+        vault: VAULT,
+        raw: RAW,
+        input: await readBody(req),
+      })
+      COURSE_DIRS.add(basename(course.dir))
+      return json(res, 201, { course })
+    }
+
+    if (req.method === "POST" && path === "/api/courses/trash") {
+      const { code } = await readBody(req)
+      const result = await trashCourse({
+        configPath: CONFIG_PATH,
+        cfg,
+        vault: VAULT,
+        raw: RAW,
+        code,
+      })
+      COURSE_DIRS.delete(code)
+      return json(res, 200, result)
+    }
+
     if (req.method === "POST" && (path === "/api/approve" || path === "/api/unapprove")) {
       const { rel } = await readBody(req)
       return json(res, 200, await setApproval(rel, path === "/api/approve"))
@@ -358,6 +412,18 @@ const server = createServer(async (req, res) => {
       await mkdir(p.dir, { recursive: true })
       await writeFile(p.full, Buffer.from(String(dataBase64 ?? ""), "base64"))
       return json(res, 200, { saved: relative(RAW, p.full) })
+    }
+
+    if (req.method === "POST" && path === "/api/materials/trash") {
+      const { rel } = await readBody(req)
+      const full = safeRawFile(rel)
+      if (!full || !(await exists(full))) return json(res, 404, { error: "file not found" })
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-")
+      const trash = join(VAULT_ROOT, ".trash", "files")
+      await mkdir(trash, { recursive: true })
+      const destination = join(trash, `${stamp}-${basename(full)}`)
+      await rename(full, destination)
+      return json(res, 200, { trashed: rel })
     }
 
     if (path === "/api/status") return json(res, 200, await pipelineStatus())

@@ -49,7 +49,14 @@ test("no source file carries stray control bytes", () => {
   // Three separate bugs in this project came from control bytes landing inside
   // written source (a regex range, a template separator). They are invisible in
   // every editor and every code review, so they get checked mechanically.
-  for (const f of ["server.mjs", "build-log.mjs", "credentials.mjs", "middleware.ts", "sync.mjs"]) {
+  for (const f of [
+    "server.mjs",
+    "course-workspace.mjs",
+    "build-log.mjs",
+    "credentials.mjs",
+    "middleware.ts",
+    "sync.mjs",
+  ]) {
     const bytes = readFileSync(join(HERE, f))
     const bad = [...bytes].filter(
       (c) => (c < 0x09 || (c > 0x0a && c < 0x20) || c === 0x7f) && c !== 0x0d,
