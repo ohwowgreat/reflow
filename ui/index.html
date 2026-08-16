@@ -349,6 +349,87 @@
       h2:first-child {
         margin-top: 0;
       }
+
+      /* Home */
+      .banner {
+        display: flex;
+        gap: 16px;
+        align-items: flex-start;
+        background: var(--accent-soft);
+        border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line));
+        border-radius: var(--radius);
+        padding: 15px 18px;
+        margin-bottom: 18px;
+      }
+      .banner .grow p {
+        margin: 4px 0 0;
+        font-size: 13.5px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+      .banner b {
+        font-size: 14.5px;
+      }
+      .next {
+        background: var(--card);
+        border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+        border-left: 3px solid var(--accent);
+        border-radius: var(--radius);
+        padding: 15px 18px;
+        margin: 0 0 16px;
+      }
+      .next.calm {
+        border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
+        border-left-color: var(--ok);
+      }
+      .next b {
+        font-size: 15.5px;
+      }
+      .next p {
+        margin: 4px 0 0;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .pipe {
+        display: grid;
+        gap: 12px;
+      }
+      @media (min-width: 880px) {
+        .pipe {
+          grid-template-columns: repeat(4, 1fr);
+        }
+      }
+      .pcard {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .pcard.attn {
+        border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+      }
+      .pcard .k {
+        font-size: 10.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--faint);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      .pcard .v {
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .pcard .st {
+        font-size: 12.5px;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+      .pcard .row {
+        margin-top: 6px;
+      }
     </style>
   </head>
   <body>
@@ -358,7 +439,8 @@
         <div class="sub" id="vaultPath"></div>
       </div>
       <nav>
-        <button data-tab="review" class="on">Review</button>
+        <button data-tab="home" class="on">Home</button>
+        <button data-tab="review">Review</button>
         <button data-tab="materials">Materials</button>
         <button data-tab="publish">Publish</button>
       </nav>
@@ -366,7 +448,7 @@
     <main id="main"><div class="empty">Loading…</div></main>
 
     <script type="module">
-      import { verdictOf } from "/build-log.mjs"
+      import { verdictOf, readBuildLog } from "/build-log.mjs"
       const $ = (s, r = document) => r.querySelector(s)
       const el = (t, props = {}, kids = []) => {
         const n = Object.assign(document.createElement(t), props)
@@ -386,7 +468,7 @@
         })
 
       let state = null
-      let tab = "review"
+      let tab = "home"
       const open = new Set() // expanded page cards
 
       const KIND = {
@@ -405,6 +487,149 @@
         $("#siteTitle").textContent = state.site.title
         $("#vaultPath").textContent = state.vaultRoot
         render()
+      }
+
+      // ── Home: where things stand, and what to do next ─────────────────────
+      // The first screen. One recommended next step, then the four stages of
+      // the pipeline with their live state. The app never opens onto a bare
+      // list again.
+
+      function relTime(ms) {
+        if (!ms) return "never"
+        const min = Math.round((Date.now() - ms) / 60000)
+        if (min < 1) return "just now"
+        if (min < 60) return `${min} min ago`
+        const h = Math.round(min / 60)
+        if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`
+        const d = Math.round(h / 24)
+        return `${d} day${d === 1 ? "" : "s"} ago`
+      }
+
+      function goTab(name) {
+        tab = name
+        for (const o of document.querySelectorAll("nav button"))
+          o.classList.toggle("on", o.dataset.tab === name)
+        render()
+      }
+
+      async function renderHome() {
+        const m = $("#main")
+        m.replaceChildren(
+          el("div", { className: "empty", textContent: "Checking where things stand…" }),
+        )
+        let st
+        try {
+          st = await api("/api/status")
+        } catch (e) {
+          m.replaceChildren(
+            el("div", { className: "empty" }, [
+              el("b", { textContent: "Could not check where things stand" }),
+              el("div", { textContent: e.message }),
+            ]),
+          )
+          return
+        }
+        if (tab !== "home") return
+        m.replaceChildren()
+
+        // Once, on first open: the whole idea in four sentences.
+        let seen = false
+        try {
+          seen = localStorage.getItem("cw-welcome") === "1"
+        } catch {}
+        if (!seen) {
+          const banner = el("div", { className: "banner" }, [
+            el("div", { className: "grow" }, [
+              el("b", { textContent: "Welcome. Here is the whole idea." }),
+              el("p", {
+                textContent:
+                  "Everything lives in your folder, on this machine. Review shows each page exactly as a student would see it. You publish the pages you choose, build, and put the result online. Nothing reaches students until you decide it does.",
+              }),
+            ]),
+            el("button", {
+              className: "act",
+              textContent: "Got it",
+              onclick: () => {
+                try {
+                  localStorage.setItem("cw-welcome", "1")
+                } catch {}
+                banner.remove()
+              },
+            }),
+          ])
+          m.append(banner)
+        }
+
+        const nx = st.next
+        const card = el("div", { className: "next" + (nx.id === "current" ? " calm" : "") }, [
+          el("b", { textContent: nx.id === "current" ? nx.title : "Next: " + nx.title }),
+          el("p", { textContent: nx.detail }),
+        ])
+        if (nx.button)
+          card.append(
+            el("div", { className: "row", style: "margin-top:10px" }, [
+              el("button", {
+                className: "act primary",
+                textContent: nx.button,
+                onclick: () => goTab("publish"),
+              }),
+            ]),
+          )
+        m.append(card)
+
+        const pc = (step, value, sub, tabName, label, attn) =>
+          el("div", { className: "pcard" + (attn ? " attn" : "") }, [
+            el("span", { className: "k", textContent: step }),
+            el("span", { className: "v", textContent: value }),
+            el("span", { className: "st", textContent: sub }),
+            el("div", { className: "row" }, [
+              el("button", { className: "act", textContent: label, onclick: () => goTab(tabName) }),
+            ]),
+          ])
+        m.append(
+          el("div", { className: "pipe" }, [
+            pc(
+              "1 · Materials",
+              `${st.materials} file${st.materials === 1 ? "" : "s"}`,
+              "Your sources. Never changed, never published.",
+              "materials",
+              "Add files",
+            ),
+            pc(
+              "2 · Review",
+              `${st.live} live · ${st.waiting} not published`,
+              "Read any page as a student would, then decide.",
+              "review",
+              "Review pages",
+            ),
+            pc(
+              "3 · Build",
+              st.needsBuild
+                ? "Out of date"
+                : st.builtAt
+                  ? "Built " + relTime(st.builtAt)
+                  : "Not built yet",
+              "Writes the student versions, on this machine only.",
+              "publish",
+              "Open Publish",
+              st.needsBuild,
+            ),
+            pc(
+              "4 · Online",
+              !st.hasGit
+                ? "This machine only"
+                : !st.hasRemote
+                  ? "No host connected"
+                  : st.dirty || st.ahead
+                    ? "Behind your build"
+                    : "Up to date",
+              st.siteUrl ? st.siteUrl.replace("https://", "") : "Your password-protected site.",
+              "publish",
+              "Open Publish",
+              !st.needsBuild && (nx.id === "putOnline" || nx.id === "connect"),
+            ),
+          ]),
+        )
       }
 
       // ── Review ────────────────────────────────────────────────────────────
@@ -750,6 +975,133 @@
         )
       }
 
+      // One reader loop for anything the server streams (build, put online).
+      async function streamInto(url, out) {
+        const r = await fetch(url, { method: "POST" })
+        const reader = r.body.getReader()
+        const dec = new TextDecoder()
+        let log = ""
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) break
+          log += dec.decode(value, { stream: true })
+          out.textContent = log
+          out.scrollTop = out.scrollHeight
+        }
+        return log
+      }
+
+      // The last step of the loop, on the same screen as the build. This used
+      // to be "commit and push" in a README, which is the one instruction a
+      // teacher has no mental model for. Now it is a button.
+      async function fillOnline(box) {
+        box.replaceChildren()
+        let st
+        try {
+          st = await api("/api/status")
+        } catch {
+          return
+        }
+        if (st.needsBuild) {
+          box.append(
+            el("p", {
+              className: "note",
+              textContent: "Build first; putting it online comes after.",
+            }),
+          )
+          return
+        }
+        if (!st.hasGit) return
+        if (st.next.id === "connect") {
+          box.append(
+            el("div", { className: "next" }, [
+              el("b", { textContent: "No online destination connected yet" }),
+              el("p", {
+                textContent:
+                  "One-time setup: create a repository with your host and connect it. After that, this screen sends every build with one click. The README walks through it.",
+              }),
+            ]),
+          )
+          return
+        }
+        if (st.next.id === "putOnline") {
+          const out = el("pre", { className: "log", textContent: "", style: "display:none" })
+          const verdict = el("div", { style: "display:none" })
+          const send = el("button", {
+            className: "act primary",
+            textContent: "Put it online",
+            onclick: async () => {
+              send.disabled = true
+              send.textContent = "Sending…"
+              out.style.display = "block"
+              const log = await streamInto("/api/put-online", out)
+              send.disabled = false
+              send.textContent = "Put it online"
+              verdict.style.display = "block"
+              if (readBuildLog(log).code === 0) {
+                verdict.className = "verdict ok"
+                verdict.replaceChildren(
+                  el("b", { textContent: "Sent. Your host is rebuilding the site now." }),
+                  el(
+                    "div",
+                    {},
+                    st.siteUrl
+                      ? [
+                          "Give it a minute or two, then check ",
+                          el("a", {
+                            href: st.siteUrl,
+                            target: "_blank",
+                            textContent: st.siteUrl.replace("https://", ""),
+                          }),
+                          ".",
+                        ]
+                      : ["Give it a minute or two."],
+                  ),
+                )
+              } else {
+                verdict.className = "verdict issues"
+                verdict.replaceChildren(
+                  el("b", { textContent: "Nothing changed online" }),
+                  el("div", {
+                    textContent:
+                      "The log below says why. Students still see the previous version, which is the safe outcome.",
+                  }),
+                )
+              }
+            },
+          })
+          box.append(
+            el("div", { className: "next" }, [
+              el("b", { textContent: "Your last build is not online yet" }),
+              el("p", {
+                textContent:
+                  "One click saves a snapshot and sends it to your site host. Students see it a minute later.",
+              }),
+              el("div", { className: "row", style: "margin-top:10px" }, [send]),
+            ]),
+            verdict,
+            out,
+          )
+          return
+        }
+        box.append(
+          el(
+            "p",
+            { className: "note" },
+            st.siteUrl
+              ? [
+                  "Everything you have built is online. Your site: ",
+                  el("a", {
+                    href: st.siteUrl,
+                    target: "_blank",
+                    textContent: st.siteUrl.replace("https://", ""),
+                  }),
+                ]
+              : ["Everything you have built is online."],
+          ),
+        )
+      }
+
       function renderPublish() {
         const m = $("#main")
         m.replaceChildren()
@@ -786,17 +1138,7 @@
             verdict.style.display = "none"
             out.style.display = "block"
             out.textContent = "Starting…\n"
-            const r = await fetch("/api/build", { method: "POST" })
-            const reader = r.body.getReader()
-            const dec = new TextDecoder()
-            let log = ""
-            for (;;) {
-              const { value, done } = await reader.read()
-              if (done) break
-              log += dec.decode(value, { stream: true })
-              out.textContent = log
-              out.scrollTop = out.scrollHeight
-            }
+            const log = await streamInto("/api/build", out)
             go.disabled = false
             go.textContent = "Build again"
             // The log stays on screen. Refresh the underlying data without
@@ -804,23 +1146,22 @@
             // waited for and has no idea whether it worked.
             state = await api("/api/state")
             showVerdict(verdict, log)
+            fillOnline(online)
           },
         })
         m.append(el("div", { className: "row", style: "margin:16px 0" }, [go]), verdict, out)
-        m.append(
-          el("p", {
-            className: "note",
-            style: "margin-top:18px",
-            textContent:
-              "Building writes the student pages locally. To put them online, commit and push. Your host does the rest.",
-          }),
-        )
+
+        // Step two of the same job, on the same screen.
+        const online = el("div", { style: "margin-top:22px" })
+        m.append(online)
+        fillOnline(online)
       }
 
       // ── Shell ─────────────────────────────────────────────────────────────
 
       function render() {
-        if (tab === "review") renderReview()
+        if (tab === "home") renderHome()
+        else if (tab === "review") renderReview()
         else if (tab === "materials") renderMaterials()
         else renderPublish()
       }

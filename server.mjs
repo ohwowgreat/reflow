@@ -26,12 +26,13 @@
 import { createServer } from "node:http"
 import { readFile, writeFile, readdir, mkdir, stat, access } from "node:fs/promises"
 import { join, relative, extname, basename, dirname, normalize as normPath } from "node:path"
-import { spawn } from "node:child_process"
+import { spawn, execFileSync } from "node:child_process"
 import { loadConfig } from "./config.mjs"
 import { isPublic, stripTeacherNotes } from "./filter.mjs"
 import { loadCalendar, checkPageDates } from "./date-check.mjs"
 import { leakProblems } from "./reframe.mjs"
 import { EXIT_MARKER } from "./build-log.mjs"
+import { nextStep } from "./status.mjs"
 
 const HERE = import.meta.dirname
 const PORT = Number(process.env.PORT ?? 4600)
@@ -185,6 +186,62 @@ async function saveBody(rel, body) {
   return { rel, saved: true }
 }
 
+// ── Pipeline status: where things stand, and what to do next ────────────────
+// The Home tab is built on this. Three consistency states walked in order:
+// vault newer than the build → build; build newer than what is online → send;
+// otherwise all caught up. Unpublished pages are reported but never nagged.
+
+const gitHere = (args) => {
+  try {
+    return execFileSync("git", args, {
+      cwd: HERE,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim()
+  } catch {
+    return null
+  }
+}
+
+async function newestMtime(dir) {
+  let t = 0
+  for (const f of await walk(dir)) {
+    if (!f.endsWith(".md")) continue
+    const st = await stat(f).catch(() => null)
+    if (st && st.mtimeMs > t) t = st.mtimeMs
+  }
+  return t
+}
+
+async function pipelineStatus() {
+  const vaultT = await newestMtime(VAULT)
+  const builtT = await newestMtime(join(HERE, "content"))
+  const hasGit = gitHere(["rev-parse", "--is-inside-work-tree"]) === "true"
+  const hasRemote = hasGit && Boolean(gitHere(["remote", "get-url", "origin"]))
+  const dirty = hasGit && (gitHere(["status", "--porcelain"]) ?? "") !== ""
+  const upstream = hasGit ? gitHere(["rev-parse", "--abbrev-ref", "@{u}"]) : null
+  const ahead = upstream ? Number(gitHere(["rev-list", "--count", "@{u}..HEAD"]) ?? 0) : 0
+
+  const { pages } = await readVault()
+  const review = pages.filter((p) => p.kind !== "bookkeeping")
+  const s = {
+    builtAt: builtT || null,
+    needsBuild: vaultT > builtT,
+    hasGit,
+    hasRemote,
+    dirty,
+    ahead,
+    live: review.filter((p) => p.approved).length,
+    waiting: review.filter((p) => !p.approved).length,
+    materials: (await materials()).length,
+    siteUrl:
+      cfg.site.baseUrl && !/example\./.test(cfg.site.baseUrl)
+        ? "https://" + cfg.site.baseUrl.replace(/^https?:\/\//, "")
+        : null,
+  }
+  return { ...s, next: nextStep(s) }
+}
+
 // ── HTTP ────────────────────────────────────────────────────────────────────
 
 const json = (res, code, data) => {
@@ -303,8 +360,13 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { saved: relative(RAW, p.full) })
     }
 
+    if (path === "/api/status") return json(res, 200, await pipelineStatus())
+
     if (req.method === "POST" && path === "/api/build")
       return streamCommand(res, [join(HERE, "sync.mjs")])
+
+    if (req.method === "POST" && path === "/api/put-online")
+      return streamCommand(res, [join(HERE, "put-online.mjs")])
 
     if (path === "/api/doctor") return streamCommand(res, [join(HERE, "doctor.mjs")])
 

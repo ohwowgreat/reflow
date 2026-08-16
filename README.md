@@ -42,11 +42,12 @@ npm run doctor # check the whole install, in plain language
 
 ## The app
 
-`npm run app` opens a browser window with three tabs. It is the whole job without a text editor:
+`npm run app` opens a browser window. It is the whole job without a text editor:
 
+- **Home** — where things stand and what to do next. One recommended step (build, put it online, or all caught up), then the four stages of the pipeline with live state. Unpublished pages are reported but never nagged about; leaving a page private is a choice, not a debt.
 - **Review** — every page in the vault, with what a student would see (teacher notes already stripped). One button grants `publish: public`; the page shows any date problem that would block the build and any phrasing that would be flagged, before publishing rather than after.
 - **Materials** — drag files into `raw/<course>/`. These are never changed and never published.
-- **Publish** — runs the build, streams the log, and says in one sentence whether anything reached students.
+- **Publish** — runs the build, streams the log, says in one sentence whether anything reached students, and then offers **Put it online**: one click that snapshots the build and sends it to your host, with the git underneath it never surfacing. If the send fails, students keep seeing the previous version.
 
 The server binds to `127.0.0.1` only, so it is not reachable from the school network. It writes exactly one thing to the vault: the `publish:` key on a page the teacher clicked. Everything else it does is read-only.
 

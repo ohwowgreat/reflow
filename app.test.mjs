@@ -181,3 +181,69 @@ test("no shipped template carries teacher vocabulary above Teacher notes", async
   }
   assert.deepEqual(found, [], `templates would trip the tripwire:\n${found.join("\n")}`)
 })
+
+// ── The guidance must point at the right next step ──────────────────────────
+
+test("guided next step: an unbuilt change outranks everything", async () => {
+  const { nextStep } = await import("./status.mjs")
+  const s = { needsBuild: true, hasGit: true, hasRemote: true, dirty: true, ahead: 2, waiting: 5 }
+  assert.equal(nextStep(s).id, "build")
+})
+
+test("guided next step: built but not online says put it online", async () => {
+  const { nextStep } = await import("./status.mjs")
+  assert.equal(
+    nextStep({
+      needsBuild: false,
+      hasGit: true,
+      hasRemote: true,
+      dirty: false,
+      ahead: 1,
+      waiting: 0,
+    }).id,
+    "putOnline",
+  )
+  assert.equal(
+    nextStep({
+      needsBuild: false,
+      hasGit: true,
+      hasRemote: true,
+      dirty: true,
+      ahead: 0,
+      waiting: 0,
+    }).id,
+    "putOnline",
+  )
+})
+
+test("guided next step: unpublished pages are an option, never a nag", async () => {
+  // A page sitting unpublished is a choice. If the guidance nagged about it,
+  // a teacher who keeps drafts private forever would learn to ignore the
+  // guidance entirely, which costs them the one time it says something urgent.
+  const { nextStep } = await import("./status.mjs")
+  const n = nextStep({
+    needsBuild: false,
+    hasGit: true,
+    hasRemote: true,
+    dirty: false,
+    ahead: 0,
+    waiting: 7,
+  })
+  assert.equal(n.id, "current")
+  assert.match(n.detail, /which is fine/)
+})
+
+test("guided next step: no host connected explains, rather than a dead button", async () => {
+  const { nextStep } = await import("./status.mjs")
+  assert.equal(
+    nextStep({
+      needsBuild: false,
+      hasGit: true,
+      hasRemote: false,
+      dirty: true,
+      ahead: 0,
+      waiting: 0,
+    }).id,
+    "connect",
+  )
+})
