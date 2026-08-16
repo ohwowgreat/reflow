@@ -362,6 +362,17 @@ const server = createServer(async (req, res) => {
 
     if (path === "/api/status") return json(res, 200, await pipelineStatus())
 
+    // The vault keeps an append-only operation log (wiki/log.md). The last few
+    // entries are the dashboard's "recent activity": real history, not
+    // synthesized events.
+    if (path === "/api/activity") {
+      const raw = await readFile(join(VAULT, "log.md"), "utf8").catch(() => "")
+      const entries = [...raw.matchAll(/^## \[(\d{4}-\d{2}-\d{2})\] (\w+) \| (.+)$/gm)].map(
+        (m) => ({ date: m[1], op: m[2], title: m[3].trim() }),
+      )
+      return json(res, 200, { entries: entries.slice(-8).reverse() })
+    }
+
     if (req.method === "POST" && path === "/api/build")
       return streamCommand(res, [join(HERE, "sync.mjs")])
 
