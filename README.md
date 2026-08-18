@@ -1,17 +1,16 @@
-# course-site-template
+# Reflow
 
-A publish engine that turns a teacher's course wiki into a password-gated student site — with a privacy model built so that **nothing publishes by accident, ever.**
+**Course planning that knows your calendar.** Every course in one AI-maintained
+folder, planned against the real school calendar, recomputed when the schedule
+breaks, and published page by page to a course site you own.
 
-The vault (created by the `course-wiki-setup` skill, or any wiki following its schema) is teacher-facing: planning notes, unconfirmed dates, internal rationale. This repo is the gate between that and the web. It is a [Quartz 4](https://quartz.jzhao.xyz) site plus a handful of small modules:
+Landing page: https://reflow.classroomtools.io
 
-| Module                                  | Job                                                                                              |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `sync.mjs`                              | Filter the vault into `content/`: allowlist, teacher-notes strip, link hygiene                   |
-| `date-check.mjs`                        | **Blocking** date lint: weekday agreement, term window, holidays                                 |
-| `reframe.mjs` + `providers.mjs`         | Rewrite each published page into student voice, cached; Anthropic or any OpenAI-compatible model |
-| `auto-sync.mjs` + `install-autosync.sh` | Daily fail-closed auto-publish (macOS launchd)                                                   |
-| `middleware.ts`                         | Site-wide password gate on Vercel (fails closed)                                                 |
-| `server.mjs` + `ui/`                    | The local app: review, approve, upload, build, in a browser                                      |
+> **Status: in a pilot.** Running on five real courses since July 2026. The
+> planning half has a month of daily use behind it; the one-page-at-a-time
+> approval step is newer and has been tested rather than run through a term.
+> The cost of setting up a first vault is the number the pilot exists to find,
+> and it is not one we can quote yet.
 
 ## The safety chain, in order
 
