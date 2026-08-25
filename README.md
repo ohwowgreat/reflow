@@ -29,7 +29,9 @@ The reframe cache (`reframe-cache.json`, committed) keys on provider + model + p
 npm ci && npm run setup
 ```
 
-That is the whole local setup. The wizard finds your vault on disk, reads the courses out of it, locates your calendar page and checks the term dates, asks the handful of things it cannot know, stores your API key in the Keychain, and runs the first build. Re-run it any time to change a setting rather than hand-editing JSON.
+That is the whole local setup, and it works from an empty machine. The wizard finds your vault on disk if you have one, and **builds one from nothing if you do not**: a short interview (school, term dates, holidays, your courses), then it scaffolds the folder from `vault-templates/` — the schema (`CLAUDE.md` and `AGENTS.md`), a machine-readable academic calendar, and one overview and one assessment-register skeleton per course, all born private, with git history from the first commit. Lesson and unit plans are deliberately not scaffolded; they come from ingesting your real materials, so they are grounded rather than invented.
+
+With a vault in hand, the wizard reads the courses out of it, locates your calendar page and checks the term dates, asks the handful of things it cannot know, stores your API key in the Keychain, and runs the first build. Re-run it any time to change a setting rather than hand-editing JSON.
 
 Then:
 

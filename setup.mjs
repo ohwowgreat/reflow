@@ -32,6 +32,7 @@ import {
 } from "@clack/prompts"
 import { parseCalendar } from "./date-check.mjs"
 import { resolveKey } from "./credentials.mjs"
+import { scaffoldVault, runVaultInterview, askVaultLocation } from "./vault-init.mjs"
 
 const HERE = import.meta.dirname
 const CONFIG = join(HERE, "wiki-site.config.json")
@@ -142,6 +143,38 @@ s.stop(
     : "No vault found automatically",
 )
 
+// A missing vault is a starting point, not a dead end: the wizard can build
+// one from nothing, through the same interview the course-wiki-setup skill
+// used to run, from the templates in vault-templates/.
+let scaffolded
+const createVaultAt = async (root) => {
+  const answers = await runVaultInterview()
+  const build = spinner()
+  build.start("Building the vault")
+  const result = await scaffoldVault(root, answers)
+  build.stop(`Vault created at ${root}`)
+  note(
+    [
+      `Courses: ${answers.courses.map((c) => `${c.name} (${c.type})`).join(", ")}`,
+      result.calendar.termStart && result.calendar.termEnd
+        ? `Term: ${answers.termName}, ${result.calendar.termStart} to ${result.calendar.termEnd}, ${result.calendar.holidays.length} holiday period(s) recorded`
+        : `Term: ${answers.termName}, dates TBC. The date lint holds dated pages back until real dates exist.`,
+      "Publishing: safe-by-default. No page reaches students without publish: public.",
+      result.versioned
+        ? "Versioned: a git repository, with the scaffold as its first commit."
+        : "Versioned: no. Install git to get reversible history.",
+      "",
+      "Lesson and unit plans are not scaffolded on purpose: they come from",
+      "ingesting your real materials, so they are grounded rather than invented.",
+      "Drop syllabi, schedules, and old plans into raw/<course>/ and ask your",
+      "AI to ingest them. It will read CLAUDE.md and follow the house rules.",
+    ].join("\n"),
+    "Your course vault",
+  )
+  scaffolded = answers
+  return join(root, "wiki")
+}
+
 let vault
 if (vaults.length) {
   vault = need(
@@ -150,12 +183,35 @@ if (vaults.length) {
       initialValue: vaults.includes(prev.vault) ? prev.vault : vaults[0],
       options: [
         ...vaults.map((v) => ({ value: v, label: basename(dirname(v)), hint: v })),
+        { value: "__new__", label: "Create a new vault…", hint: "start from nothing" },
         { value: "__other__", label: "Somewhere else…" },
       ],
     }),
   )
+} else {
+  vault = need(
+    await select({
+      message: "No vault yet. What would you like to do?",
+      options: [
+        {
+          value: "__new__",
+          label: "Create one now",
+          hint: "a few questions, then the folder is built",
+        },
+        { value: "__other__", label: "I already have one, let me type the path" },
+      ],
+    }),
+  )
 }
-if (!vault || vault === "__other__") {
+if (vault === "__new__") {
+  const root = await askVaultLocation()
+  if ((await exists(join(root, "CLAUDE.md"))) || (await exists(join(root, "wiki")))) {
+    cancel(`${root} already holds a vault. Re-run setup and pick it from the list instead.`)
+    process.exit(1)
+  }
+  vault = await createVaultAt(root)
+}
+if (vault === "__other__") {
   vault = need(
     await text({
       message: "Path to the vault's wiki folder",
@@ -169,8 +225,18 @@ if (!vault || vault === "__other__") {
   )
 }
 if (!(await exists(vault))) {
-  cancel(`No folder at ${vault}. Create the vault first with the course-wiki-setup skill.`)
-  process.exit(1)
+  const make = need(
+    await confirm({
+      message: `No folder at ${vault}. Create a new vault there?`,
+      initialValue: true,
+    }),
+  )
+  if (!make) {
+    cancel("Setup cancelled. Nothing was changed.")
+    process.exit(0)
+  }
+  const root = basename(vault) === "wiki" ? dirname(vault) : vault
+  vault = await createVaultAt(root)
 }
 
 // ── Courses ──
@@ -229,7 +295,7 @@ const baseUrl = need(
 const spelling = need(
   await select({
     message: "Spelling in student-facing pages",
-    initialValue: prev.site?.spelling ?? "US",
+    initialValue: prev.site?.spelling ?? scaffolded?.spelling ?? "US",
     options: [
       { value: "US", label: "US English", hint: "color, analyze, catalog" },
       { value: "UK", label: "UK English", hint: "colour, analyse, catalogue" },

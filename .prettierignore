@@ -1,3 +1,6 @@
 public
 node_modules
 .quartz-cache
+
+# The vault templates are verbatim payload for the scaffold; keep them byte-faithful.
+vault-templates/

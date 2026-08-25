@@ -1,0 +1,17 @@
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Obsidian workspace state (settings that are personal/machine-local)
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.obsidian/cache
+.trash/
+
+# Cloud-sync conflict copies — these bypass review; delete, never commit
+* [0-9].md
+*conflicted copy*
+
+# Editor droppings
+*.tmp
+*.swp
