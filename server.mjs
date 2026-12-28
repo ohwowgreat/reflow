@@ -2,9 +2,12 @@
 // server.mjs — the local app. `npm run app`
 //
 // A small HTTP server that runs on the teacher's own machine and serves a
-// browser UI. Their materials, their vault, and their AI calls all stay local;
-// nothing here uploads anything. The only thing that ever leaves is the pages
-// they approve, and that happens through the same publish pipeline as before.
+// browser UI. The vault and the teacher's materials stay on this machine: the
+// app reads and writes them here and sends them nowhere. Two things leave, and
+// both go through the publish pipeline rather than through this file: a build
+// sends the pages the teacher approved to the configured model for the
+// student-voice rewrite, and "put it online" pushes the finished build to the
+// site host.
 //
 // Deliberately dependency-free (node:http, no framework) and deliberately
 // API-shaped: the UI never touches the filesystem, it calls endpoints. That is
@@ -14,21 +17,37 @@
 //   → hosted:      same endpoints, different storage behind them
 //
 // Endpoints
-//   GET  /api/state           courses, pages, approval status, health
-//   GET  /api/page?rel=...    one page: frontmatter, body, teacher-notes split
-//   POST /api/approve         grant `publish: public`   {rel}
-//   POST /api/unapprove       revoke it                 {rel}
-//   POST /api/save            write an edited body      {rel, body}
-//   POST /api/build           run sync.mjs, stream the log
-//   GET  /api/materials       what is in raw/
-//   POST /api/upload          drop a file into raw/<course>/
+//   Read
+//   GET  /api/state             site, courses, every page with its checks, materials
+//   GET  /api/status            pipeline state and the one recommended next step
+//   GET  /api/activity          the last few entries of the vault's log.md
+//   GET  /api/page?rel=...      one page: frontmatter, body, teacher-notes split
+//   GET  /api/material?rel=...  download one source file from raw/
+//
+//   Write to the vault (each one is something the teacher clicked)
+//   POST /api/approve           grant `publish: public`         {rel}
+//   POST /api/unapprove         revoke it                       {rel}
+//   POST /api/save              write an edited body            {rel, body}
+//   POST /api/courses           create a course                 {name, code, cohort, type}
+//   POST /api/courses/trash     move a course to .trash/        {code}
+//   POST /api/upload            add a file to raw/<course>/     {course, name, dataBase64}
+//   POST /api/materials/trash   move a source file to .trash/   {rel}
+//
+//   Run (output is streamed, ending in the exit marker from build-log.mjs)
+//   POST /api/build             run sync.mjs
+//   POST /api/put-online        run put-online.mjs
+//   GET  /api/doctor            run doctor.mjs
+//
+// Nothing here deletes: removing a course or a source file moves it into the
+// vault's .trash/ folder. Creating or removing a course also rewrites the
+// `courses` list in wiki-site.config.json.
 
 import { createServer } from "node:http"
 import { readFile, writeFile, readdir, mkdir, stat, access, rename } from "node:fs/promises"
 import { join, relative, extname, basename, dirname, normalize as normPath } from "node:path"
 import { spawn, execFileSync } from "node:child_process"
 import { CONFIG_PATH, loadConfig } from "./config.mjs"
-import { createCourse, trashCourse } from "./course-workspace.mjs"
+import { addSourceFile, createCourse, trashCourse } from "./course-workspace.mjs"
 import { isPublic, stripTeacherNotes } from "./filter.mjs"
 import { loadCalendar, checkPageDates } from "./date-check.mjs"
 import { leakProblems } from "./reframe.mjs"
@@ -410,8 +429,17 @@ const server = createServer(async (req, res) => {
       const p = safeRawPath(course, name)
       if (!p) return json(res, 400, { error: "bad path" })
       await mkdir(p.dir, { recursive: true })
-      await writeFile(p.full, Buffer.from(String(dataBase64 ?? ""), "base64"))
-      return json(res, 200, { saved: relative(RAW, p.full) })
+      // Never replaces a file that is already there; see addSourceFile.
+      try {
+        const { added } = await addSourceFile(
+          p.full,
+          Buffer.from(String(dataBase64 ?? ""), "base64"),
+        )
+        return json(res, 200, { saved: relative(RAW, p.full), added })
+      } catch (err) {
+        if (err.code === "EEXIST") return json(res, 409, { error: err.message })
+        throw err
+      }
     }
 
     if (req.method === "POST" && path === "/api/materials/trash") {

@@ -1801,18 +1801,27 @@
 
       async function uploadFiles(files, course, zone) {
         zone.textContent = "Adding…"
-        try {
-          for (const f of files) {
+        // One file that cannot be added (its name is taken, say) must not stop
+        // the rest of the drop, so each is tried and the misses reported once.
+        const missed = []
+        for (const f of files) {
+          try {
             const buf = new Uint8Array(await f.arrayBuffer())
             let bin = ""
             for (let i = 0; i < buf.length; i += 0x8000)
               bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000))
             await post("/api/upload", { course, name: f.name, dataBase64: btoa(bin) })
+          } catch (e) {
+            missed.push(`${f.name}: ${e.message}`)
           }
-        } catch (e) {
-          alert(e.message)
         }
         await refresh()
+        if (missed.length)
+          alert(
+            (missed.length === 1
+              ? "One file was not added.\n\n"
+              : `${missed.length} files were not added.\n\n`) + missed.join("\n\n"),
+          )
       }
 
       // ── Publish ──

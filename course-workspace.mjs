@@ -134,3 +134,28 @@ export async function trashCourse({ configPath, cfg, vault, raw, code }) {
   }
   return { course, trash }
 }
+
+// Source files in raw/ are originals. The vault's schema calls them immutable,
+// and a plan may already cite one in its `sources:`, so adding a file must
+// never replace one that is there: a silent overwrite destroys the only copy
+// of whatever the old name pointed at. The exclusive-create flag makes the
+// check and the write one step, so two uploads cannot race past it.
+//
+// Dropping the very same file twice is not a conflict, just a no-op. A
+// different file under a taken name is refused, and the message says what to
+// do: the existing one can go to Trash (recoverable), or the new one renamed.
+export async function addSourceFile(full, data) {
+  try {
+    await writeFile(full, data, { flag: "wx" })
+    return { added: true }
+  } catch (err) {
+    if (err.code !== "EEXIST") throw err
+  }
+  if ((await readFile(full)).equals(data)) return { added: false }
+  const err = new Error(
+    `“${basename(full)}” is already there with different contents. ` +
+      `Move the existing file to Trash first, or rename the new one.`,
+  )
+  err.code = "EEXIST"
+  throw err
+}
