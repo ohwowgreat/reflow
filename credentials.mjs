@@ -84,9 +84,11 @@ export function resolveKey(name) {
 // Where there is no Keychain. Other settings in the file stay as they are, and
 // only this account can read it.
 export async function saveToDotEnv(file, name, key) {
-  const lines = (await readFile(file, "utf8").catch(() => ""))
-    .split(/\r?\n/)
-    .filter((l) => !l.trim().startsWith(`${name}=`))
+  const existing = await readFile(file, "utf8").catch((err) => {
+    if (err.code === "ENOENT") return ""
+    throw err
+  })
+  const lines = existing.split(/\r?\n/).filter((l) => !l.trim().startsWith(`${name}=`))
   while (lines.length && !lines.at(-1).trim()) lines.pop()
   await writeFile(file, [...lines, `${name}=${key}`, ""].join("\n"), { mode: 0o600 })
   await chmod(file, 0o600)
