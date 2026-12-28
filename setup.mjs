@@ -370,6 +370,7 @@ const config = {
   schedule: { hour: prev.schedule?.hour ?? 18 },
   provider,
   leakMarkers: prev.leakMarkers ?? [],
+  allowPhrases: prev.allowPhrases ?? [],
   linkRedirects: prev.linkRedirects ?? {},
   skipReframe: prev.skipReframe ?? [],
 }

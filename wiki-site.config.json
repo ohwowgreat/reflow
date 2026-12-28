@@ -21,6 +21,7 @@
     "apiKeyEnv": "ANTHROPIC_API_KEY"
   },
   "leakMarkers": [],
+  "allowPhrases": [],
   "linkRedirects": {},
   "skipReframe": []
 }

@@ -4,3 +4,8 @@ node_modules
 
 # The vault templates are verbatim payload for the scaffold; keep them byte-faithful.
 vault-templates/
+
+# Written by sync.mjs, not by hand. They change on every build, so checking their
+# formatting would fail for everyone who has ever published.
+reframe-cache.json
+content/

@@ -29,7 +29,8 @@
 import { readFile, writeFile, mkdir, rm, readdir } from "node:fs/promises"
 import { join, relative, dirname } from "node:path"
 import { loadConfig } from "./config.mjs"
-import { reframeAll, leakProblems } from "./reframe.mjs"
+import { reframeAll, leakProblems, ALLOW_HINT } from "./reframe.mjs"
+import { ProviderError } from "./providers.mjs"
 import {
   isPublic,
   stripTeacherNotes,
@@ -159,10 +160,18 @@ const reframeStats = await reframeAll(
     provider: cfg.provider,
     spelling: cfg.site.spelling,
     extraMarkers: cfg.leakMarkers,
+    allowPhrases: cfg.allowPhrases,
     calendar,
     disabled: process.env.REFRAME === "off",
   },
-)
+).catch((err) => {
+  // Expected ways to fail (no key, no connection) get a sentence. Anything else
+  // is a bug, and keeps its stack trace.
+  if (!(err instanceof ProviderError)) throw err
+  console.error(`The build stopped before changing anything: pages could not be rewritten.`)
+  console.error(err.message)
+  process.exit(1)
+})
 
 // A skipReframe page claims "already in student voice" and never meets the
 // model, so it would also never meet the model's output tripwires. Run them
@@ -170,11 +179,12 @@ const reframeStats = await reframeAll(
 // Warnings carry ⚠, which is auto-sync's signal to publish nothing.
 for (const page of pages) {
   if (!skipReframe.has(page.rel)) continue
-  const problems = leakProblems(page.body + "\n" + page.practice, cfg.leakMarkers)
+  const problems = leakProblems(page.body + "\n" + page.practice, cfg.leakMarkers, cfg.allowPhrases)
   if (!problems.length) continue
   console.log(`reframe: ⚠ ${page.rel} is in skipReframe but reads as teacher prose:`)
   for (const p of problems) console.log(`    ${p}`)
   console.log(`    Either rewrite the page for students in the vault, or drop it from skipReframe.`)
+  console.log(`    ${ALLOW_HINT}`)
 }
 
 // ── Phase 4: write content/ ─────────────────────────────────────────────────

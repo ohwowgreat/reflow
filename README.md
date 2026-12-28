@@ -17,7 +17,7 @@ Landing page: https://reflow.classroomtools.io
 1. **Allowlist.** A page ships only if its frontmatter says `publish: public`. No key, any other value, a typo — private. There is no exception list to maintain.
 2. **Structural teacher-notes strip.** Everything from a page's `## Teacher notes` heading to the end of the file is removed before anything else happens. Near misses count too: a heading of any level, or a line that is only a label, such as `### Teacher's notes`, `**Teacher notes**` or `Notes for the teacher:`. The sync says which page to tidy. The failure mode is over-stripping, never leaking.
 3. **Blocking date lint.** Every published date is checked against the vault's academic calendar page (`term_start` / `term_end` / `holidays` in its frontmatter): a weekday that doesn't match its date, a date outside the term, or a session on a holiday **aborts the run** before the model spends anything and before `content/` changes. Override deliberately with `DATECHECK=warn`.
-4. **Reframe with tripwires.** The model rewrites surviving pages into student voice (it handles _tone_, never _secrecy_ — the filter already ran). Output is scanned for teacher-voice fragments and invented links; one corrective retry, then a loud ⚠ warning. Warned rewrites are never cached, so they retry every run until fixed. Dates get a stricter rule, because the lint in step 3 ran before the model did: every date in the rewrite must already be in the page it came from. If one still is not after the retry, the rewrite is dropped and the page publishes unrewritten, with a ⚠.
+4. **Reframe with tripwires.** The model rewrites surviving pages into student voice (it handles _tone_, never _secrecy_ — the filter already ran). Output is scanned for teacher-voice fragments and invented links; one corrective retry, then a loud ⚠ warning. Warned rewrites are never cached, so they retry every run until fixed. If the flagged wording is real course content, add it to `allowPhrases` in the config. Dates get a stricter rule, because the lint in step 3 ran before the model did: every date in the rewrite must already be in the page it came from. If one still is not after the retry, the rewrite is dropped and the page publishes unrewritten, with a ⚠.
 5. **Fail-closed auto-publish.** `auto-sync.mjs` publishes nothing if the repo is dirty, if sync exits nonzero, or if the output contains any ⚠ — it notifies and retries next run.
 6. **Password gate.** `middleware.ts` fronts every route on Vercel. No `SITE_PASSWORD` configured → the site serves nothing (503), not everything. Thirty different wrong guesses from one network in fifteen minutes and it stops listening to that network until the time is up; see [Hosting](#hosting-one-time-setup) for what that does not cover.
 7. **Private repository.** The password protects the site, not the repository the site is built from, and `content/` is committed there in full. Both ways of publishing check first, and refuse to send a password-protected site to a repository strangers can read. Override deliberately with `PUBLIC_REPO=allow`.
@@ -109,7 +109,7 @@ When something is wrong, `npm run doctor` is the first thing to run. It checks N
 - `calendarPage`: vault-relative path to the calendar (default `shared/academic-calendar.md`)
 - `courses`: one entry per course — `dir` (e.g. `classes/bio10`), `name`, optional `cohort`
 - `provider`: see below
-- optional: `leakMarkers` (extra phrases that must never survive into student pages), `linkRedirects`, `skipReframe`, `schedule.hour`
+- optional: `leakMarkers` (extra phrases that must never survive into student pages), `allowPhrases` (course vocabulary the tripwires should ignore, such as `"TBC treatment"` in a biology course; keep each phrase as specific as you can), `linkRedirects`, `skipReframe`, `schedule.hour`
 
 Then `node sync.mjs` to build. The first run rewrites every public page and costs model credits; later runs only pay for pages that changed.
 
@@ -158,7 +158,7 @@ The suite is mutation-checked: deliberately loosening the allowlist, stopping th
 
 `course-workspace.test.mjs` covers creating and removing a course: that a course name becomes a code safe for filenames, that the starter pages carry no `publish:` key and keep Teacher notes last, and that a removed course leaves the config and lands in `.trash/` with its pages and source files.
 
-The other safety properties have a file each. `reframe.test.mjs`: a date the model changes never publishes, and respelling one is not mistaken for a change. `request-guard.test.mjs`: the local app answers itself and nobody else's web page. `host-visibility.test.mjs`: a password-protected site is never sent to a public repository, and not knowing counts as no. `middleware.test.ts`: the password gate and its limit on guesses.
+The other safety properties have a file each. `reframe.test.mjs`: a date the model changes never publishes, and respelling one is not mistaken for a change. `request-guard.test.mjs`: the local app answers itself and nobody else's web page. `host-visibility.test.mjs`: a password-protected site is never sent to a public repository, and not knowing counts as no. `middleware.test.ts`: the password gate and its limit on guesses. `providers.test.mjs`: a missing key, a rejected key or no connection stops the build with a plain explanation.
 
 ### The deployed half
 
@@ -193,7 +193,7 @@ Two of the concierge-pilot gates cannot be reconstructed after the fact, so the 
 
 **Edit rate** — "teachers materially edit under 30% of generated plans" needs the AI's draft recorded _before_ the teacher touched it. The vault's git history is that record, but only if the ingest commits its own output first, with a `Pilot-Draft: true` trailer. The generated `CLAUDE.md` instructs the agent to do exactly that. Approving a page (adding `publish: public`) is explicitly **not** counted as an edit; it is the approval step the whole design depends on.
 
-**Token spend** — "under $100 per teacher" is summed from two places: the Claude Code transcripts for the vault (the ingest, which is most of the cost) and `pilot-usage.jsonl`, which the engine appends to on every sync.
+**Token spend** — "under $100 per teacher" is summed from two places: the Claude Code transcripts for the vault (the ingest, which is most of the cost) and `pilot-usage.jsonl`, which the engine appends to on every sync. If the transcripts are missing, or a model has no price in `pilot.mjs`, the report says the gate is not measurable rather than passing it.
 
 When either gate cannot be measured, the report says so instead of printing a flattering zero. A `$0.00` total with no data reads as `NOT MEASURABLE`, not as a pass.
 

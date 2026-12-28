@@ -87,7 +87,14 @@ const LEAK_MARKERS = [
   /\b(?:by|from|with|for|at|per|awaiting|asks?|asked|asking)\s+the human\b/i,
   /\bthe human\s+(?:retired|shelved|dropped|set|scoped|chose|decided|confirmed|expects?|expected|wants?|wanted|said|asked|curates?|prefers?|explicitly|has|had|later|before)\b/i,
   /\braw\//,
-  /ingest/i,
+  // "Ingest" is what the vault does to a source file, and also what a body does
+  // to food. Match it only next to the vault's sense of the word.
+  /\b(?:the|an|this|each|every|next|last|first) ingest\b/i,
+  /\bre-?ingest/i,
+  /\b(?:not yet|newly) ingested\b/i,
+  /\bingest(?:ed|ing|s)?(?::|\s+\d{4}-\d\d)/i,
+  /\bingest(?:ed|ing|s)?\s+(?:[\w'’-]+\s+){0,3}(?:sources?(?!\s+of)|files?|PDFs?|spreadsheets?|workbooks?|documents?|syllabus|calendar|schedule|register|transcripts?|vault|wiki)\b/i,
+  /\b(?:file|PDF|spreadsheet|workbook|document|syllabus|calendar|schedule|register|transcript|vault|wiki)s?\b[^.\n]{0,40}\bingested\b/i,
   /th[ie]s vault/i,
   /\bTBC\b/,
   /\bPROPOSED\b/,
@@ -113,7 +120,17 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 // over every skipReframe page: skipping the rewrite must not also skip the
 // check, or "this page is already in student voice" becomes an unverified
 // claim that publishes teacher prose verbatim.
-export function leakProblems(body, extraMarkers = []) {
+//
+// `allowPhrases` is the way out when a marker is real course vocabulary. The
+// phrases are blanked before the scan, as whole words, so allowing "TBC
+// treatment" still leaves a stray "TBC" to be caught.
+export function leakProblems(body, extraMarkers = [], allowPhrases = []) {
+  for (const phrase of allowPhrases)
+    if (phrase.trim())
+      body = body.replace(
+        new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(phrase.trim())}(?![\\p{L}\\p{N}])`, "giu"),
+        " ",
+      )
   const problems = []
   const markers = [...LEAK_MARKERS, ...extraMarkers.map((s) => new RegExp(escapeRe(s), "i"))]
   for (const marker of markers) {
@@ -123,18 +140,17 @@ export function leakProblems(body, extraMarkers = []) {
   return problems
 }
 
+export const ALLOW_HINT =
+  'If that wording is real course content, add it to "allowPhrases" in wiki-site.config.json.'
+
 // Wikilink targets, for the invented-link check. `\\` excluded so the
 // table-escaped [[path\|alias]] form yields just the path; `#` drops anchors.
 const linkTargets = (text) =>
   new Set([...text.matchAll(/\[\[([^\]|#\\]+)/g)].map((m) => m[1].trim()))
 
-function problemsIn(rel, source, output, extraMarkers) {
+function problemsIn(source, output) {
   const problems = []
   if (!output.trim()) problems.push("the rewrite is empty")
-  for (const marker of [...LEAK_MARKERS, ...extraMarkers]) {
-    const hit = output.match(marker)
-    if (hit) problems.push(`teacher-voice fragment survived: "${hit[0]}"`)
-  }
   const allowed = linkTargets(source)
   for (const target of linkTargets(output)) {
     if (!allowed.has(target)) problems.push(`invented wikilink target: [[${target}]]`)
@@ -192,7 +208,14 @@ function defaultCall(provider, system, onUsage) {
         `\n\nYour previous rewrite had these problems — produce a corrected rewrite:\n` +
         fixNote.map((p) => `- ${p}`).join("\n")
     }
-    const result = await call(system, user)
+    let result
+    try {
+      result = await call(system, user)
+    } catch (err) {
+      // A refused or truncated rewrite is billed like any other.
+      if (onUsage && err.usage) onUsage({ rel, retry: Boolean(fixNote), ...err.usage })
+      throw err
+    }
     // Test stubs may return a bare string; real providers return {text, usage}.
     const text = typeof result === "string" ? result : result.text
     if (onUsage && typeof result === "object" && result.usage)
@@ -216,7 +239,8 @@ async function recordUsage(path, provider, rows) {
 
 // Rewrite every page body in `pages` (array of {rel, body}) in place.
 // Options: cachePath + provider (required), spelling, extraMarkers (strings
-// from config, matched case-insensitively as literals), disabled (REFRAME=off),
+// from config, matched case-insensitively as literals), allowPhrases (strings
+// the markers must ignore), disabled (REFRAME=off),
 // calendar (from loadCalendar, for the date comparison), call (test
 // injection), log. Returns {cached, rewritten, kept} counts; `kept`
 // pages shipped with the filtered-but-unreframed body and were warned about.
@@ -224,7 +248,6 @@ export async function reframeAll(pages, opts) {
   const { cachePath, provider, spelling = "US", disabled = false, log = console.log } = opts
   const cache = await loadCache(cachePath)
   const system = buildSystem(spelling)
-  const extraMarkers = (opts.extraMarkers ?? []).map((s) => new RegExp(escapeRe(s), "i"))
   const hashOf = (body) =>
     createHash("sha256")
       .update(`${providerId(provider)}\n${PROMPT_VERSION}\n${spelling}\n${body}`)
@@ -273,11 +296,12 @@ export async function reframeAll(pages, opts) {
   } else if (misses.length) {
     const call = opts.call ?? defaultCall(provider, system, (u) => usageRows.push(u))
     let done = 0
-    await pool(misses, CONCURRENCY, async ({ page, hash }) => {
-      let output, problems, dateProblems
+    const rewrites = pool(misses, CONCURRENCY, async ({ page, hash }) => {
+      let output, problems, dateProblems, leaks
       const check = () => {
         dateProblems = datesOf(page, output)
-        problems = [...dateProblems, ...problemsIn(page.rel, page.body, output, extraMarkers)]
+        leaks = leakProblems(output, opts.extraMarkers, opts.allowPhrases)
+        problems = [...dateProblems, ...leaks, ...problemsIn(page.body, output)]
       }
       try {
         output = await call(page.rel, page.body)
@@ -312,15 +336,20 @@ export async function reframeAll(pages, opts) {
         // cache it — every future sync re-attempts and re-warns until fixed.
         log(`reframe: ⚠ ${page.rel} still has problems after retry — review its diff:`)
         for (const p of problems) log(`    ${p}`)
+        if (leaks.length) log(`    ${ALLOW_HINT}`)
       } else {
         cache.pages[page.rel] = { hash, body: output }
       }
       done++
       log(`reframe: ${done}/${misses.length} ${page.rel}`)
     })
+    try {
+      await rewrites
+    } finally {
+      // Even when the run aborts: the pages before the failure were paid for.
+      if (opts.usagePath) await recordUsage(opts.usagePath, provider, usageRows)
+    }
   }
-
-  if (opts.usagePath) await recordUsage(opts.usagePath, provider, usageRows)
 
   // Prune entries for pages that no longer publish, and persist.
   const current = new Set(pages.map((p) => p.rel))

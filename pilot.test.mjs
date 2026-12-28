@@ -7,7 +7,7 @@
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { cost, normalize, changedLines } from "./pilot.mjs"
+import { cost, spendVerdict, billedRequests, normalize, changedLines } from "./pilot.mjs"
 
 // ── Pricing ─────────────────────────────────────────────────────────────────
 
@@ -62,6 +62,65 @@ test("cost: model tiers are priced distinctly", () => {
   assert.ok(cost("claude-haiku-4-5", m) < cost("claude-sonnet-5", m))
   assert.ok(cost("claude-sonnet-5", m) < cost("claude-opus-5", m))
   assert.ok(cost("claude-opus-5", m) < cost("claude-fable-5", m))
+})
+
+test("cost: each model's own cache-read rate, and both cache-write rates", () => {
+  const u = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  // Not a fixed tenth of the input price any more.
+  assert.equal(cost("claude-opus-5-6", { ...u, cacheRead: 1e6 }), 0.2)
+  assert.equal(cost("claude-fable-5-2", { ...u, cacheRead: 1e6 }), 0.2)
+  assert.equal(cost("claude-opus-5-6", { ...u, cacheWrite: 1e6 }), 5)
+  assert.equal(cost("claude-opus-5-6", { ...u, cacheWrite: 1e6, cacheWrite1h: 1e6 }), 8)
+  assert.equal(cost("claude-opus-5-6[1m]", { ...u, input: 1e6 }), 4)
+  assert.equal(cost("claude-opus-5-5", { ...u, input: 1e6, fast: true }), 8)
+})
+
+test("cost: a long Haiku prompt bills at the higher rate", () => {
+  const u = { output: 0, cacheRead: 0, cacheWrite: 0 }
+  assert.equal(cost("claude-haiku-5-5", { ...u, input: 100_000 }), 0.01)
+  assert.equal(cost("claude-haiku-5-5", { ...u, input: 200_000 }), 0.1)
+})
+
+// ── The verdict ─────────────────────────────────────────────────────────────
+
+test("spendVerdict: passes only on a complete total", () => {
+  const all = { total: 40, ingestFound: true, unpriced: false }
+  assert.match(spendVerdict(all), /^✓/)
+  assert.match(spendVerdict({ ...all, unpriced: true }), /^✗ NOT MEASURABLE/)
+  assert.match(spendVerdict({ ...all, ingestFound: false }), /^✗ NOT MEASURABLE/)
+  // What is missing can only add to it, so over is over.
+  assert.match(spendVerdict({ total: 120, ingestFound: false, unpriced: true }), /^✗ over/)
+})
+
+test("billedRequests: one reply on several lines is one request", () => {
+  const line = (id, model, output) =>
+    JSON.stringify({
+      timestamp: "2026-08-09T10:00:00Z",
+      message: {
+        id,
+        model,
+        usage: {
+          input_tokens: 1,
+          output_tokens: output,
+          cache_creation_input_tokens: 30,
+          cache_creation: { ephemeral_1h_input_tokens: 20 },
+        },
+      },
+    })
+  const requests = billedRequests(
+    [
+      line("a", "claude-opus-5-6", 5),
+      line("a", "claude-opus-5-6", 5),
+      line("b", "claude-opus-5-6", 7),
+      line("c", "<synthetic>", 9),
+      '{"type":"user","message":{"content":"hi"}}',
+      "{cut short",
+    ].join("\n"),
+  )
+  assert.deepEqual([...requests.keys()], ["a", "b"])
+  assert.equal(requests.get("a").output, 5)
+  assert.equal(requests.get("a").cacheWrite, 30)
+  assert.equal(requests.get("a").cacheWrite1h, 20)
 })
 
 // ── Edit detection ──────────────────────────────────────────────────────────

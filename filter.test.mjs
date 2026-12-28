@@ -346,6 +346,39 @@ test("leakProblems: ordinary student prose passes clean", () => {
   }
 })
 
+test("leakProblems: biology may ingest things, planning may not", () => {
+  for (const phrase of [
+    "Food is ingested through the mouth.",
+    "Macrophages ingest bacteria.",
+    "Ingestion is the first stage of digestion.",
+    "Animals ingest a source of energy.",
+    "Compare the mass ingested with the mass absorbed.",
+  ])
+    assert.deepEqual(leakProblems(phrase), [], `should be clean: ${phrase}`)
+  for (const phrase of [
+    "Drawn from the unit spreadsheet, ingested in August.",
+    "Ingested 2026-08-09 from the department.",
+    "Ingested: the syllabus.",
+    "The reading list is not yet ingested.",
+    "Updated on the next ingest.",
+    "Re-ingest when the office replies.",
+    "Ingest the revised official calendar.",
+  ])
+    assert.ok(leakProblems(phrase).length > 0, `should trip on: ${phrase}`)
+})
+
+test("leakProblems: allowed phrases are exempt, and only those", () => {
+  assert.deepEqual(leakProblems("TBC is a bacterial infection.", [], ["tbc"]), [])
+  // The narrower the phrase, the more the tripwire still covers.
+  const page = "TBC treatment lasts six months. The exam date is TBC."
+  assert.equal(leakProblems(page, [], ["TBC treatment"]).length, 1)
+  assert.deepEqual(leakProblems("TBC treatment lasts six months.", [], ["TBC treatment"]), [])
+  // Whole words only, and other markers keep working.
+  assert.equal(leakProblems("This vault is TBC.", [], ["TB", "", "is"]).length, 2)
+  // An allowed phrase also wins over a marker the config added.
+  assert.deepEqual(leakProblems("Meet in Room B12.", ["B12"], ["Room B12"]), [])
+})
+
 test("leakProblems: config-supplied markers are matched literally", () => {
   assert.ok(leakProblems("Per Room B12 policy.", ["Room B12"]).length > 0)
   assert.deepEqual(leakProblems("Per Room B13 policy.", ["Room B12"]), [])
@@ -407,6 +440,45 @@ test("date lint: short forms resolve into the term year", () => {
   assert.match(checkPageDates("l.md", "| Dates | Thu 09-09 |\n", CAL)[0], /is a Wed/)
   // A January short date belongs to the following calendar year.
   assert.deepEqual(checkPageDates("l.md", "Due Wed 01-13.\n", CAL), [])
+})
+
+const SPRING = { termStart: "2027-02-01", termEnd: "2027-06-18", holidays: [] }
+
+test("date lint: a range of numbers is not a date", () => {
+  // Read as dates in a spring term, every one of these is out of term.
+  for (const line of [
+    "Warm up for 10-15 minutes.",
+    "- 10-15 minutes: warm-up",
+    "10-12 more minutes",
+    "Write 10-15 well-chosen words.",
+    "Make 10-20 sketches.",
+    "10-15% of the grade",
+    "Read pp. 10-12.",
+    "Pages 11-14 and chapters 10-12.",
+    "For ages 11-12.",
+    "Weeks 10-12: portfolio",
+    "Grades 10-12",
+    "Allow about 10-15 for this.",
+    "Groups of 10-15 students.",
+    "A 05-10 minute critique",
+  ])
+    assert.deepEqual(checkPageDates("l.md", line, SPRING), [], line)
+})
+
+test("date lint: a short date is still a date, whatever follows it", () => {
+  for (const line of [
+    "Due 10-15.",
+    "| Dates | 10-15 |",
+    "- 10-15 Critique",
+    "- 10-15 students present",
+    "On 10-15 students present.",
+    "Session of 10-15 and after.",
+    "The week of 10-15",
+    "Thu 10-15 minutes are taken by the class rep.",
+    "Due 08-09",
+    "Pages due 12-11.",
+  ])
+    assert.equal(checkPageDates("l.md", line, SPRING).length > 0, true, line)
 })
 
 test("date lint: quoted lines are exempt", () => {

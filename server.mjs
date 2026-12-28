@@ -155,6 +155,7 @@ async function readVault() {
     const leakIssues = leakProblems(
       tn.body.replace(/^---\n[\s\S]*?\n---\n/, ""),
       cfg.leakMarkers ?? [],
+      cfg.allowPhrases ?? [],
     )
     pages.push({
       rel,

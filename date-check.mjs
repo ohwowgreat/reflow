@@ -111,6 +111,38 @@ function resolveYear(m, d, cal) {
   return candidates[0]
 }
 
+// "10-15" is 15 October in "Due 10-15" and a quantity in "10-15 minutes". A
+// quantity read as a date stops a build over nothing; a date read as a quantity
+// skips the lint in silence. So this needs a reason to say quantity: a unit
+// after it, or a word before it that takes numbers. Undecided stays a date.
+const RANGE_UNIT = new RegExp(
+  "^\\s*(?:%|°|(?:(?:more|extra|full|short|quick|small|focused|written|well-chosen)\\s+)?(?:" +
+    "min(?:ute)?s?|h(?:ou)?rs?|sec(?:ond)?s?|days?|weeks?|months?|years?|percent|" +
+    "words?|pages?|pp|lines?|sentences?|paragraphs?|slides?|points?|marks?|pts|" +
+    "mm|cm|km|m|in|inch(?:es)?|feet|ft|px|pt|mg|kg|g|ml|times|reps|" +
+    "sketches|drawings|studies|images|photos|photographs|examples|questions|problems|" +
+    "exercises|items|sources|readings|quotations|quotes|cards|terms|lessons|sessions" +
+    ")\\b)",
+  "i",
+)
+// People can open a sentence that follows a date ("10-15 Students present"), so
+// these count only mid-line, and not after a word that introduces a date.
+const RANGE_PEOPLE = /^\s*(?:students|people|pupils|learners|participants|volunteers)\b/
+const RANGE_LEAD =
+  /(?:\b(?:pp?\.?|pages?|ages?|aged|grades?|years?|chapters?|ch\.|lines?|slides?|figs?\.|figures?|plates?|sections?|questions?|exercises?|problems?|items?|steps?|scenes?|verses?|levels?|weeks|lessons|sessions|periods|rooms?|nos?\.|about|around|roughly|approximately|between)|[~≈§#])\s*$/i
+const DATE_LEAD = /\b(?:on|by|due|until|till|before|after|since|starting|week of)\s*:?\s*$/i
+
+function isQuantity(line, index, text) {
+  const [a, b] = text.split(/\D/)
+  const before = line.slice(0, index)
+  if (+a >= +b || namedWeekdayBefore(line, index) != null) return false
+  const after = line.slice(index + text.length)
+  if (RANGE_UNIT.test(after)) return true
+  if (a[0] === "0" || b[0] === "0") return false // nobody writes "05-08 pages" bare
+  if (RANGE_LEAD.test(before)) return true
+  return RANGE_PEOPLE.test(after) && /\w\W*$/.test(before) && !DATE_LEAD.test(before)
+}
+
 // All dates in a line as {iso, index}.
 export function datesIn(line, cal) {
   const found = []
@@ -122,7 +154,9 @@ export function datesIn(line, cal) {
   const iso = /\b(20\d\d)-(\d\d)-(\d\d)\b/g
   while ((m = iso.exec(line))) seen(+m[1], +m[2], +m[3], m.index)
   const short = /(?<!20\d\d-)(?<!\d)(\d\d)-(\d\d)\b(?!-)/g
-  while ((m = short.exec(line))) seen(resolveYear(+m[1], +m[2], cal), +m[1], +m[2], m.index)
+  while ((m = short.exec(line)))
+    if (!isQuantity(line, m.index, m[0]))
+      seen(resolveYear(+m[1], +m[2], cal), +m[1], +m[2], m.index)
   const dayMon = /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b/gi
   while ((m = dayMon.exec(line))) {
     const mo = MONTHS[m[2].toLowerCase()]
@@ -227,7 +261,11 @@ function looseDates(text, generous) {
   }
   for (const m of text.matchAll(/\b(\d{4})-(\d\d)-(\d\d)\b/g)) add(+m[2], +m[3], m[1], m.index)
   const dash = generous ? /(?<![\d-])(\d\d)[-–](\d\d)\b(?!-)/g : /(?<![\d-])(\d\d)-(\d\d)\b(?!-)/g
-  for (const m of text.matchAll(dash)) add(+m[1], +m[2], null, m.index)
+  for (const m of text.matchAll(dash)) {
+    const from = text.lastIndexOf("\n", m.index) + 1
+    const line = text.slice(from).split("\n", 1)[0]
+    if (generous || !isQuantity(line, m.index - from, m[0])) add(+m[1], +m[2], null, m.index)
+  }
   if (generous)
     for (const m of text.matchAll(/\b(\d{1,2})\/(\d{1,2})\b/g)) {
       add(+m[1], +m[2], null, m.index)

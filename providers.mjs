@@ -15,10 +15,11 @@ import Anthropic from "@anthropic-ai/sdk"
 import { resolveKey } from "./credentials.mjs"
 
 export class ProviderError extends Error {
-  constructor(message, { fatal = false } = {}) {
+  constructor(message, { fatal = false, usage = null } = {}) {
     super(message)
     this.name = "ProviderError"
     this.fatal = fatal
+    this.usage = usage // tokens billed before the failure, for the spend record
   }
 }
 
@@ -34,18 +35,19 @@ export function makeCaller(provider) {
 
 function anthropicCaller(provider) {
   const { key } = resolveKey(provider.apiKeyEnv)
+  const noCredentials = () =>
+    new ProviderError(
+      `No Claude API key was found (looked for ${provider.apiKeyEnv}). ` +
+        `Run \`npm run setup\` to add one, then build again.`,
+      { fatal: true },
+    )
   let client
   try {
     // With no explicit key the SDK still resolves ANTHROPIC_API_KEY,
     // ANTHROPIC_AUTH_TOKEN, or an `ant auth login` profile on its own.
     client = key ? new Anthropic({ apiKey: key }) : new Anthropic()
-  } catch (err) {
-    throw new ProviderError(
-      `no Claude API credentials found. Set ${provider.apiKeyEnv} in your environment or ` +
-        `Keychain (\`npm run setup\` stores it there), or run \`ant auth login\`, ` +
-        `or run REFRAME=off to publish cached rewrites only. (${err.message})`,
-      { fatal: true },
-    )
+  } catch {
+    throw noCredentials()
   }
   return async (system, user) => {
     let res
@@ -63,26 +65,46 @@ function anthropicCaller(provider) {
         })
         .finalMessage()
     } catch (err) {
+      // The SDK looks for credentials when it sends, not when it is created, so
+      // having none at all surfaces here, as an error that never reached the API.
+      if (!key && !(err instanceof Anthropic.APIError)) throw noCredentials()
+      if (err instanceof Anthropic.AuthenticationError)
+        throw new ProviderError(
+          `Claude rejected the API key in ${provider.apiKeyEnv}. ` +
+            `Run \`npm run setup\` to enter a new one, then build again.`,
+          { fatal: true },
+        )
+      // A timeout is one slow page. Any other connection failure is all of them.
+      if (
+        err instanceof Anthropic.APIConnectionError &&
+        !(err instanceof Anthropic.APIConnectionTimeoutError)
+      )
+        throw new ProviderError(
+          "Could not reach the Claude API. Check your internet connection, then build again.",
+          { fatal: true },
+        )
       const fatal =
-        err instanceof Anthropic.AuthenticationError ||
-        err instanceof Anthropic.PermissionDeniedError ||
-        !(err instanceof Anthropic.APIError)
+        err instanceof Anthropic.PermissionDeniedError || !(err instanceof Anthropic.APIError)
       throw new ProviderError(err.message, { fatal })
     }
+    const usage = {
+      input: res.usage?.input_tokens ?? 0,
+      output: res.usage?.output_tokens ?? 0,
+      cacheWrite: res.usage?.cache_creation_input_tokens ?? 0,
+      cacheRead: res.usage?.cache_read_input_tokens ?? 0,
+    }
     if (res.stop_reason === "refusal")
-      throw new ProviderError(`model refused (${res.stop_details?.category ?? "no category"})`)
-    if (res.stop_reason === "max_tokens") throw new ProviderError("rewrite hit max_tokens")
+      throw new ProviderError(`model refused (${res.stop_details?.category ?? "no category"})`, {
+        usage,
+      })
+    if (res.stop_reason === "max_tokens")
+      throw new ProviderError("rewrite hit max_tokens", { usage })
     return {
       text: res.content
         .filter((b) => b.type === "text")
         .map((b) => b.text)
         .join(""),
-      usage: {
-        input: res.usage?.input_tokens ?? 0,
-        output: res.usage?.output_tokens ?? 0,
-        cacheWrite: res.usage?.cache_creation_input_tokens ?? 0,
-        cacheRead: res.usage?.cache_read_input_tokens ?? 0,
-      },
+      usage,
     }
   }
 }

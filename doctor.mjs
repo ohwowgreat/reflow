@@ -149,7 +149,7 @@ if (cfg) {
     warn(
       "AI credentials",
       `${keyEnv} not found`,
-      "Pages will publish in your planning voice instead of student voice. Run: npm run setup",
+      "The build will stop at the first new or changed page, because it cannot be rewritten for students. Run: npm run setup",
     )
 
   // ── Can we actually reach the model? ──────────────────────────────────────

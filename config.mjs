@@ -74,6 +74,13 @@ export async function loadConfig(path = CONFIG_PATH) {
     need(typeof c.name === "string" && c.name.trim(), `courses[${i}].name is required`)
   }
 
+  for (const key of ["leakMarkers", "allowPhrases"])
+    need(
+      cfg[key] === undefined ||
+        (Array.isArray(cfg[key]) && cfg[key].every((s) => typeof s === "string")),
+      `"${key}" must be a list of phrases, like ["one phrase", "another"]`,
+    )
+
   if (problems.length)
     throw new Error(`config: ${path} has problems:\n` + problems.map((p) => `  - ${p}`).join("\n"))
 
@@ -83,6 +90,7 @@ export async function loadConfig(path = CONFIG_PATH) {
   cfg.calendarPage ??= "shared/academic-calendar.md"
   cfg.courses ??= []
   cfg.leakMarkers ??= []
+  cfg.allowPhrases ??= []
   cfg.linkRedirects ??= {}
   cfg.skipReframe ??= []
   cfg.schedule ??= {}

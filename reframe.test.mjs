@@ -48,6 +48,7 @@ test("rewrite dates: respelling a date is not changing it", () => {
     ["2026-10-01..2026-10-07", "October 1 to October 7"],
     ["Picasso, born 25 October 1881", "Picasso was born on October 25, 1881."],
     ["> On 14 July 1789", "It began on July 14, 1789."],
+    ["Warm up for 10 to 15 minutes.", "Warm up for 10-15 minutes."],
     ["No dates.", "Work for 10 minutes. You may 2 or 3 times. Semester 2026."],
   ])
     assert.deepEqual(problems(source, output), [], `${source} → ${output}`)
@@ -57,7 +58,7 @@ test("rewrite dates: respelling a date is not changing it", () => {
 
 const SOURCE = "# L\n\nDue Thu 2026-09-10.\n"
 const provider = { kind: "anthropic", model: "test" }
-async function run(call, cache) {
+async function run(call, cache, opts) {
   const cachePath = join(await mkdtemp(join(tmpdir(), "reframe-")), "cache.json")
   if (cache) await writeFile(cachePath, JSON.stringify(cache))
   const page = { rel: "classes/a/a.md", body: SOURCE }
@@ -67,6 +68,7 @@ async function run(call, cache) {
     cachePath,
     provider,
     calendar: cal,
+    ...opts,
     log: (l) => log.push(l),
     call: async (rel, body, fixNote) => {
       calls.push(fixNote)
@@ -102,4 +104,16 @@ test("reframe: a cached rewrite with a wrong date is redone, a sound one is reus
   const r = await run(() => good, cache)
   assert.equal(r.calls.length, 1)
   assert.equal(r.page.body, good)
+})
+
+test("reframe: an allowed phrase lets the page be cached, so it is not paid for again", async () => {
+  const good = "# L\n\nTBC is an infection. Due Thu 2026-09-10.\n"
+  const flagged = await run(() => good)
+  assert.equal(flagged.calls.length, 2)
+  assert.match(flagged.log, /⚠[^]*"TBC"[^]*allowPhrases/, "the warning says how to exempt it")
+  assert.deepEqual(flagged.cache.pages, {})
+  const allowed = await run(() => good, undefined, { allowPhrases: ["TBC"] })
+  assert.equal(allowed.calls.length, 1)
+  assert.doesNotMatch(allowed.log, /⚠/)
+  assert.equal(allowed.cache.pages["classes/a/a.md"].body, good)
 })
