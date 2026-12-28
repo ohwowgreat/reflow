@@ -218,3 +218,66 @@ test("a page edited since the build says its student version is out of date", as
   const { data } = await app.get(pageUrl(LESSON))
   assert.equal(data.built.stale, true)
 })
+
+test("drafting a plan sends nothing until asked, and saves nothing until told", async (t) => {
+  const sent = []
+  const reply = (extra) =>
+    `# Cells\n\n## At a glance\n\n| | |\n|---|---|\n| Dates | Wed 2026-09-16 |\n\n## Objectives\n\n1. Draw a cell${extra}\n\n## Teacher notes\n\n- Marmalade.`
+  const model = createServer(async (req, res) => {
+    let body = ""
+    for await (const c of req) body += c
+    sent.push(JSON.parse(body).messages[1].content)
+    res.setHeader("content-type", "application/json")
+    const content = reply(sent.length > 1 ? " and a wall" : "")
+    res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }))
+  })
+  await new Promise((ready) => model.listen(0, "127.0.0.1", ready))
+  const s = await makeSite({
+    config: {
+      provider: {
+        kind: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${model.address().port}/v1`,
+        model: "x",
+      },
+    },
+  })
+  const app = await startApp(s.site)
+  t.after(async () => {
+    await app.stop()
+    model.close()
+    await rm(s.root, { recursive: true, force: true, maxRetries: 10 })
+  })
+  await writeFile(join(s.vaultRoot, "raw", "bio", "syllabus.txt"), "Osmosis comes first.")
+  const form = { dir: "classes/bio", kind: "lesson", style: "studio", first: "2026-09-16" }
+
+  for (const sources of [["../wiki/index.md"], ["bio/../../wiki/index.md"], ["bio/gone.txt"]])
+    assert.equal((await app.post("/api/draft/check", { ...form, sources })).status, 404)
+  assert.equal((await app.post("/api/draft/check", form)).status, 400)
+  assert.equal((await app.post("/api/draft", { checked: "made-up" })).status, 404)
+
+  const check = await app.post("/api/draft/check", { ...form, sources: ["bio/syllabus.txt"] })
+  assert.equal(check.status, 200)
+  assert.match(check.data.to, /on this computer/)
+  assert.deepEqual(check.data.files, [{ rel: "bio/syllabus.txt", problem: null, words: 3 }])
+  assert.equal(sent.length, 0)
+
+  const draft = await app.post("/api/draft", { checked: check.data.checked })
+  assert.equal(draft.status, 200)
+  assert.match(sent[0], /Osmosis comes first/)
+  assert.deepEqual(draft.data.problems, [])
+  assert.doesNotMatch(draft.data.html, /Marmalade/)
+  assert.match(draft.data.notesHtml, /Marmalade/)
+  const file = join(s.wiki, draft.data.rel)
+  await assert.rejects(readFile(file), { code: "ENOENT" })
+
+  const changed = await app.post("/api/draft", { id: draft.data.id, changes: "Add the wall" })
+  assert.match(sent[1], /Add the wall/)
+  assert.match(changed.data.html, /and a wall/)
+
+  const saved = await app.post("/api/draft/save", { id: changed.data.id })
+  assert.equal(saved.status, 201)
+  const text = await readFile(file, "utf8")
+  assert.match(text, /and a wall/)
+  assert.doesNotMatch(text, /^publish:/m)
+  assert.equal((await app.post("/api/draft/save", { id: changed.data.id })).status, 404)
+})

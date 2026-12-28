@@ -525,7 +525,8 @@
         flex-direction: column;
         gap: 4px;
       }
-      .field label {
+      .field label,
+      .field .fl {
         font-size: 11px;
         font-weight: 600;
         color: var(--text-secondary);
@@ -544,6 +545,31 @@
       }
       .input:focus {
         border-color: var(--accent);
+      }
+      .help {
+        font-size: 11px;
+        color: var(--text-tertiary);
+      }
+      .grid2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+      .tick {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 0;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .tick + .tick {
+        border-top: 1px solid var(--border);
+      }
+      .tick.off {
+        cursor: default;
+        opacity: 0.6;
       }
       .filebar {
         display: grid;
@@ -717,6 +743,7 @@
         moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
         ext: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
         plus: '<path d="M12 5v14M5 12h14"/>',
+        pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
         down: '<path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/>',
         trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/>',
       }
@@ -760,7 +787,13 @@
       // Unsaved edits, by rel. The list redraws whenever anything is published
       // or saved, and an edit in progress has to survive that.
       const drafts = new Map()
-      window.addEventListener("beforeunload", (e) => drafts.size && e.preventDefault())
+      // Plans being drafted, by course. Kept here so looking at another page
+      // while the AI writes, or before saving, loses nothing.
+      const plans = new Map()
+      window.addEventListener("beforeunload", (e) => {
+        if (drafts.size || [...plans.values()].some((d) => d.busy === "writing" || d.result))
+          e.preventDefault()
+      })
 
       // The vault keeps its own list of courses. If a page there has been
       // rearranged past recognising, say which, and leave it to its owner.
@@ -1070,7 +1103,7 @@
             }),
           )
           // Active course items tint with their own hue, not the global accent.
-          if (same(view, target)) {
+          if (same(view, target) || (view.name === "draft" && view.dir === c.dir)) {
             b.classList.remove("active")
             b.style.background = hue + "18"
             b.style.color = hue
@@ -1119,6 +1152,7 @@
         m.className = "page" + (view.name === "dashboard" ? " wide" : "")
         if (view.name === "dashboard") renderDashboard(m)
         else if (view.name === "course") renderCourse(m, view.dir)
+        else if (view.name === "draft") renderDraft(m, view.dir)
         else if (view.name === "materials") renderMaterials(m)
         else renderPublish(m)
       }
@@ -1424,8 +1458,22 @@
               ? el(
                   "button",
                   {
+                    className: "btn press",
+                    style: "margin-left:auto;padding:6px 12px",
+                    onclick: () => nav({ name: "draft", dir }),
+                  },
+                  [
+                    icon("pen", 13),
+                    el("span", { style: "margin-left:6px", textContent: "Draft a plan" }),
+                  ],
+                )
+              : null,
+            dir !== "shared"
+              ? el(
+                  "button",
+                  {
                     className: "btn ghost press",
-                    style: "margin-left:auto;padding:6px 10px",
+                    style: "padding:6px 10px",
                     title: "Course settings",
                     onclick: () => trashCourseDialog(c),
                   },
@@ -1489,6 +1537,512 @@
           group.forEach((p, i) => list.append(pageRow(p, hue, i)))
           m.append(list)
         }
+      }
+
+      // ── Drafting a plan ──
+      const WEEK = [
+        [1, "Mon"],
+        [2, "Tue"],
+        [3, "Wed"],
+        [4, "Thu"],
+        [5, "Fri"],
+        [6, "Sat"],
+        [0, "Sun"],
+      ]
+
+      function planFor(dir) {
+        if (!plans.has(dir))
+          plans.set(dir, {
+            form: {
+              kind: S.data.pages.some((p) => p.course === dir && p.kind === "unit")
+                ? "lesson"
+                : "unit",
+              style: "studio",
+              number: "",
+              unit: "",
+              request: "",
+              sources: new Set(),
+              first: "",
+              days: new Set(),
+              count: "",
+            },
+          })
+        return plans.get(dir)
+      }
+
+      function renderDraft(m, dir) {
+        const course = S.data.courses.find((c) => c.dir === dir)
+        if (!course) return nav({ name: "dashboard" })
+        const d = planFor(dir)
+        const again = () => view.name === "draft" && view.dir === dir && renderDraft(m, dir)
+        if (!d.options) {
+          m.replaceChildren(el("p", { className: "empty", textContent: "Opening…" }))
+          api("/api/draft/options?dir=" + encodeURIComponent(dir))
+            .then((o) => {
+              d.options = o
+              d.form.style = o.style
+              again()
+            })
+            .catch((e) =>
+              m.replaceChildren(el("p", { className: "empty", textContent: e.message })),
+            )
+          return
+        }
+        m.replaceChildren(
+          el(
+            "button",
+            {
+              className: "btn ghost press",
+              style: "padding:4px 10px;margin-bottom:10px",
+              onclick: () => nav({ name: "course", dir }),
+            },
+            [`← ${course.name}`],
+          ),
+          el("h1", { className: "pg", style: "margin:0", textContent: "Draft a plan" }),
+          el("p", {
+            className: "sub",
+            style: "margin-top:2px",
+            textContent:
+              "Your AI writes a first version from your own files. You read it here, and nothing is added to your vault until you save it. Saved plans are private.",
+          }),
+        )
+        m.append(d.result ? draftResult(d, dir, again) : draftForm(d, dir, course, again))
+      }
+
+      const errorLine = (text) =>
+        el("p", {
+          role: "alert",
+          style: "margin:10px 0 0;font-size:12px;color:var(--status-error)",
+          textContent: text,
+        })
+
+      function draftForm(d, dir, course, again) {
+        const f = d.form
+        const code = dir.split("/").pop()
+        // Any change makes the summary below it out of date.
+        const changed = () => {
+          d.error = null
+          if (d.check) {
+            d.check = null
+            again()
+          }
+        }
+        const field = (label, control, help) =>
+          el("label", { className: "field" }, [
+            el("span", { className: "fl", textContent: label }),
+            control,
+            help ? el("span", { className: "help", textContent: help }) : null,
+          ])
+        const pick = (key, options, after) => {
+          const s = el(
+            "select",
+            { className: "input" },
+            options.map(([value, textContent]) => el("option", { value, textContent })),
+          )
+          s.value = f[key]
+          s.onchange = () => {
+            f[key] = s.value
+            changed()
+            after?.()
+          }
+          return s
+        }
+        const typed = (key, props) => {
+          const i = el("input", { className: "input", value: f[key], ...props })
+          i.oninput = () => {
+            f[key] = i.value
+            changed()
+          }
+          return i
+        }
+
+        const next = f.kind === "unit" ? d.options.next.unit : d.options.next[f.style]
+        const units = S.data.pages.filter((p) => p.course === dir && p.kind === "unit")
+        const what = el("div", { className: "grid2" }, [
+          field(
+            "What to draft",
+            pick(
+              "kind",
+              [
+                ["unit", "A unit plan"],
+                ["lesson", "One lesson plan"],
+              ],
+              again,
+            ),
+          ),
+          field(
+            f.kind === "unit"
+              ? "Unit number"
+              : f.style === "seminar"
+                ? "Week number"
+                : "Lesson number",
+            typed("number", { type: "number", min: 1, placeholder: `${next} (next free)` }),
+          ),
+          ...(f.kind === "lesson"
+            ? [
+                field(
+                  "Session style",
+                  pick(
+                    "style",
+                    [
+                      ["studio", "Studio, lab or lecture"],
+                      ["seminar", "Discussion seminar"],
+                    ],
+                    again,
+                  ),
+                ),
+                field(
+                  "Part of unit",
+                  pick("unit", [
+                    ["", "None"],
+                    ...units.map((u) => [u.rel.split("/").pop(), u.title]),
+                  ]),
+                ),
+              ]
+            : []),
+        ])
+
+        const request = el("textarea", {
+          className: "input",
+          rows: 3,
+          value: f.request,
+          style: "resize:vertical;font-family:inherit",
+          placeholder:
+            f.kind === "unit"
+              ? "e.g. Cells and membranes, ending in the microscope practical"
+              : "e.g. Diffusion, with the potato experiment. 80 minutes.",
+        })
+        request.oninput = () => {
+          f.request = request.value
+          changed()
+        }
+
+        const days = el(
+          "div",
+          {
+            role: "group",
+            ariaLabel: "Days it meets",
+            style: "display:flex;gap:6px;flex-wrap:wrap",
+          },
+          WEEK.map(([n, textContent]) => {
+            const b = el("button", {
+              className: "btn press" + (f.days.has(n) ? "" : " ghost"),
+              style: "padding:5px 10px",
+              ariaPressed: String(f.days.has(n)),
+              textContent,
+            })
+            b.onclick = () => {
+              f.days.has(n) ? f.days.delete(n) : f.days.add(n)
+              d.check = null
+              again()
+            }
+            return b
+          }),
+        )
+        const when =
+          f.kind === "unit"
+            ? [
+                el("div", { className: "grid2" }, [
+                  field("First session", typed("first", { type: "date" })),
+                  field(
+                    "How many sessions",
+                    typed("count", { type: "number", min: 1, max: 60, placeholder: "e.g. 8" }),
+                  ),
+                ]),
+                el("div", { className: "field" }, [
+                  el("span", { className: "fl", textContent: "Days it meets" }),
+                  days,
+                ]),
+              ]
+            : [field("Date", typed("first", { type: "date" }))]
+
+        const files = S.data.materials.filter((x) => [code, "shared"].includes(x.course))
+        const fileList = el(
+          "div",
+          { className: "card", style: "padding:4px 12px;max-height:260px;overflow:auto" },
+          files.length
+            ? files.map((x) => {
+                const box = el("input", {
+                  type: "checkbox",
+                  checked: f.sources.has(x.rel),
+                  disabled: !x.readable,
+                })
+                box.onchange = () => {
+                  box.checked ? f.sources.add(x.rel) : f.sources.delete(x.rel)
+                  changed()
+                }
+                return el("label", { className: "tick" + (x.readable ? "" : " off") }, [
+                  box,
+                  el("span", { style: "flex:1;word-break:break-word", textContent: x.name }),
+                  el("span", {
+                    className: "help",
+                    textContent: x.readable
+                      ? (x.course === "shared" ? "Shared · " : "") + fmtSize(x.size)
+                      : "PDF, Word and text files only",
+                  }),
+                ])
+              })
+            : [
+                el("p", {
+                  className: "empty",
+                  textContent:
+                    "No source files for this course yet. Add a syllabus or schedule in Files, or just describe the plan above.",
+                }),
+              ],
+        )
+
+        const head = (t) =>
+          el("p", { className: "eyebrow", style: "margin:20px 0 8px", textContent: t })
+        const check = el("button", { className: "btn press", disabled: Boolean(d.busy) })
+        setLabel(check, d.busy === "checking" ? "Reading your files…" : "Check what will be sent")
+        check.onclick = async () => {
+          d.busy = "checking"
+          d.error = null
+          again()
+          try {
+            d.check = await post("/api/draft/check", {
+              ...f,
+              dir,
+              sources: [...f.sources],
+              days: [...f.days],
+            })
+          } catch (e) {
+            d.error = e.message
+          }
+          d.busy = null
+          again()
+        }
+
+        const formBox = el("div", { inert: d.busy === "writing" }, [
+          head("The plan"),
+          what,
+          el("div", { style: "margin-top:10px" }, [
+            field("What it should cover", request, "Optional if your files already say."),
+          ]),
+          head("When (optional)"),
+          ...when,
+          el("p", {
+            className: "help",
+            style: "margin:6px 0 0",
+            textContent:
+              f.kind === "unit"
+                ? "The app works out the session dates and skips your holidays. Without a first session, dates are left as TBC."
+                : "Without a date, it is left as TBC.",
+          }),
+          head("Build it from"),
+          fileList,
+          el("p", {
+            className: "help",
+            style: "margin:6px 0 14px",
+            textContent: "Leave out files with student names, grades or other personal details.",
+          }),
+        ])
+        const out = el("div", { style: "max-width:720px" }, [formBox])
+        if (d.check) out.append(draftSummary(d, again))
+        else out.append(check)
+        if (d.error) out.append(errorLine(d.error))
+        return out
+      }
+
+      // What will leave this computer, before it does.
+      function draftSummary(d, again) {
+        const c = d.check
+        const line = (t) => el("li", { textContent: t })
+        const list = (kids) =>
+          el("ul", { style: "margin:4px 0 10px;padding-left:18px;font-size:12px" }, kids)
+        const strong = (t) =>
+          el("p", { style: "margin:0;font-size:12px;font-weight:600", textContent: t })
+        const box = el("div", { className: "card" }, [
+          el("p", {
+            style: "margin:0 0 10px;font-size:14px;font-weight:600",
+            textContent: `This goes to ${c.to}`,
+          }),
+        ])
+        if (c.files.length)
+          box.append(
+            strong("The text of your files"),
+            list(
+              c.files.map((x) =>
+                line(
+                  x.problem
+                    ? `${x.rel}: ${x.problem}`
+                    : `${x.rel} (${x.words.toLocaleString()} words)`,
+                ),
+              ),
+            ),
+          )
+        if (c.pages.length)
+          box.append(
+            strong("These pages from your vault, without their Teacher notes"),
+            list(c.pages.map((x) => line(x.title))),
+          )
+        if (c.dates.length)
+          box.append(
+            strong(c.dates.length === 1 ? "The date" : `${c.dates.length} session dates`),
+            list([
+              line(c.dates.join(", ")),
+              ...(c.skipped.length ? [line(`Skipped: ${c.skipped.join(", ")}`)] : []),
+              ...(c.short
+                ? [
+                    line(
+                      `${c.short} more ${c.short === 1 ? "session does" : "sessions do"} not fit before the end of term, so the unit is planned without ${c.short === 1 ? "it" : "them"}.`,
+                    ),
+                  ]
+                : []),
+            ]),
+          )
+        if (c.problem) {
+          box.append(errorLine(c.problem))
+          return box
+        }
+        const usd = (n) => (n < 0.01 ? "$0.01" : `$${n.toFixed(2)}`)
+        if (c.cost)
+          box.append(
+            el("p", {
+              className: "help",
+              textContent: `Estimated cost: ${usd(c.cost.low)} to ${usd(c.cost.high)}.`,
+            }),
+          )
+        const send = el("button", { className: "btn press", disabled: Boolean(d.busy) })
+        setLabel(
+          send,
+          d.busy === "writing"
+            ? "Writing… this can take a few minutes"
+            : "Send and write the draft",
+        )
+        send.onclick = async () => {
+          d.busy = "writing"
+          d.error = null
+          again()
+          try {
+            d.result = await post("/api/draft", { checked: c.checked })
+          } catch (e) {
+            d.error = e.message
+            if (e.status === 404) d.check = null
+          }
+          d.busy = null
+          again()
+        }
+        box.append(
+          el("div", { style: "display:flex;gap:8px;margin-top:10px;flex-wrap:wrap" }, [send]),
+        )
+        return box
+      }
+
+      function draftResult(d, dir, again) {
+        const r = d.result
+        const save = el("button", { className: "btn press", disabled: Boolean(d.busy) })
+        setLabel(save, d.busy === "saving" ? "Saving…" : "Save as a private page")
+        save.onclick = async () => {
+          d.busy = "saving"
+          d.error = null
+          again()
+          try {
+            const saved = await post("/api/draft/save", { id: r.id })
+            plans.delete(dir)
+            open.add(saved.rel)
+            view = { name: "course", dir }
+            await refresh()
+            if (saved.renumbered)
+              alert(`That number was taken in the meantime, so this was saved as "${saved.title}".`)
+            tellMissed(saved.notes, "The plan was saved.")
+          } catch (e) {
+            d.error = e.message
+            d.busy = null
+            again()
+          }
+        }
+        const discard = el("button", {
+          className: "btn ghost press",
+          textContent: "Discard",
+          disabled: Boolean(d.busy),
+        })
+        discard.onclick = async () => {
+          if (
+            await confirmDialog({
+              title: "Discard this draft?",
+              body: "It has not been saved, so it cannot be brought back. Your choices in the form stay.",
+              confirmLabel: "Discard",
+              danger: true,
+            })
+          ) {
+            d.result = d.error = null
+            d.changes = ""
+            again()
+          }
+        }
+        const changes = el("textarea", {
+          className: "input",
+          rows: 2,
+          value: d.changes ?? "",
+          style: "resize:vertical;font-family:inherit",
+          placeholder: "e.g. Shorter opening, and swap the video for a demonstration",
+        })
+        const redo = el("button", { className: "btn ghost press" })
+        setLabel(
+          redo,
+          d.busy === "writing" ? "Rewriting… this can take a few minutes" : "Rewrite it",
+        )
+        const able = () => (redo.disabled = Boolean(d.busy) || !changes.value.trim())
+        changes.oninput = () => {
+          d.changes = changes.value
+          able()
+        }
+        able()
+        redo.onclick = async () => {
+          d.busy = "writing"
+          d.error = null
+          again()
+          try {
+            d.result = await post("/api/draft", { id: r.id, changes: d.changes })
+            d.changes = ""
+          } catch (e) {
+            d.error = e.message
+          }
+          d.busy = null
+          again()
+        }
+
+        const eyebrow = (t) =>
+          el("p", { className: "eyebrow", style: "margin:16px 0 6px", textContent: t })
+        // Built by the server from a syntax tree with raw HTML off. Full height:
+        // this is the moment to read all of it.
+        const paper = (html) =>
+          el("div", { className: "paper", style: "max-height:none", innerHTML: html })
+        return el("div", {}, [
+          el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, [save, discard]),
+          d.error ? errorLine(d.error) : null,
+          el("p", {
+            className: "help",
+            style: "margin:8px 0 0",
+            textContent: `Not saved yet. It will be saved as ${r.rel}, and you can edit it there.`,
+          }),
+          r.problems.length
+            ? el("div", { className: "card", style: "margin-top:12px" }, [
+                el("span", {
+                  className: "chip warn",
+                  textContent: "Check these before you use it",
+                }),
+                el(
+                  "ul",
+                  { style: "margin:8px 0 0;padding-left:18px;font-size:12px" },
+                  r.problems.map((t) => el("li", { textContent: t })),
+                ),
+              ])
+            : null,
+          eyebrow("The draft"),
+          paper(r.html),
+          eyebrow("For you only: Teacher notes, never published"),
+          paper(r.notesHtml),
+          eyebrow("Want something different?"),
+          changes,
+          el("div", { style: "margin-top:8px" }, [redo]),
+          el("p", {
+            className: "help",
+            style: "margin:6px 0 0",
+            textContent: "This sends the same files again, with this draft and your note.",
+          }),
+        ])
       }
 
       function pageRow(p, hue, i) {

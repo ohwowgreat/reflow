@@ -14,6 +14,13 @@ export function hasGitIdentity(cwd) {
   }
 }
 
+// For a commit that stays in the vault, which can carry a stand-in name rather
+// than not be made. Never for one that is sent anywhere.
+export const vaultIdentity = (cwd) =>
+  hasGitIdentity(cwd)
+    ? []
+    : ["-c", "user.name=Reflow setup", "-c", "user.email=setup@reflow.invalid"]
+
 export const IDENTITY_COMMANDS = [
   'git config --global user.name "Your Name"',
   'git config --global user.email "you@example.com"',

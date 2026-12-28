@@ -51,6 +51,13 @@ npm run doctor # check the whole install, in plain language
   - **Student view** — the page as formatted text, with its Teacher notes already cut. For a page in your last build, this is the wording students actually get. For any other, it is the page before the rewrite, and **See the student wording** runs the rewrite on that one page so you can read it before deciding. That sends the page to your AI provider (without its Teacher notes) and uses a little credit, so it asks first. Nothing is published, and building the page unchanged reuses the same wording for free.
   - **Edit** — the page body in a plain text box, Teacher notes included. Saving leaves the frontmatter alone. If the page changed on disk while you were editing (in Obsidian, or by your AI), nothing is overwritten: the app shows both versions and you choose.
   - **Publish to students** / **Remove from site** — sets or clears `publish: public`. Nothing reaches students until the next build is put online.
+- **Draft a plan** — on any course, your AI writes a first version of one unit or lesson plan from your own files. It works in three steps, and you can stop at each:
+  1. Say what the plan covers, tick the files to build it from (PDF, Word or text), and give the first date if you know it. For a unit, choose the days the course meets and the app works out the session dates itself, skipping holidays and stopping at the end of term.
+  2. **Check what will be sent** reads the files on your computer and lists exactly what would go to your AI provider: the text of those files, and the calendar, course overview, assessment register and neighbouring plan from your vault, without their Teacher notes. It also estimates the cost. Nothing is sent until you press **Send and write the draft**.
+  3. Read the draft. Anything in it that looks made up is listed at the top: a date or web address that was in nothing you gave it, a wrong weekday, a session left out, a blank left unfilled. Ask for changes, discard it, or **Save as a private page**.
+
+  Saving only ever adds a new page, which is private until you publish it. It also adds the page to `index.md` and `log.md`, and, if the vault is a git repository, commits those three files as the AI's own draft, so `npm run pilot` can tell what you changed afterwards. Scanned PDFs have no text to read and are refused. Leave out files that name students.
+
 - **Creating and removing courses** — the `+` beside Courses in the sidebar asks for a name, a short code, an optional year or group and meeting times, and a style (seminar or studio). It makes the same course setup would: the planning folders, an overview and an assessment register (both born private), the `raw/<code>/` intake folders, the course's entry in `wiki-site.config.json`, and its lines in the vault's own records (the course table in `CLAUDE.md`, `index.md` and `log.md`). If you have rearranged one of those pages so the app cannot find its place, it leaves the page alone and tells you. **Remove course** asks you to type the course's name, then moves its pages and source files to the vault's `.trash/` folder, where they can be recovered. Students keep seeing the current site until you build and put the change online.
 - **Files** — every planning page and source file in one list, searchable and filterable by kind and course. Drop files in to add them to `raw/<course>/`; originals are never published. Adding never replaces: a different file under a name that is already taken is refused, with a message saying to move the existing one to Trash or rename the new one. Files can be up to 4 GB. A source file can be downloaded, or moved to `.trash/files/`.
 - **Publish** — two steps. **Build** says how many pages will go to students, warns up front if a live page has a date problem that will stop the build, streams the log, and then says in one sentence whether anything was written for students. **Put it online** is one click that snapshots the build and sends it to your host, with the git underneath it never surfacing. It refuses if your pages have changed since the build, so a page you have taken down cannot go back out with an old one. If the send fails, students keep seeing the previous version.
@@ -59,6 +66,7 @@ The server binds to `127.0.0.1` only, so it is not reachable from the school net
 
 - the `publish:` key on a page you published or removed;
 - a page's body, when you save an edit;
+- a plan you drafted, when you save it, with its lines in `index.md` and `log.md` and a commit of those files;
 - a new course's folders and its two starter pages, and the lines about a course in `CLAUDE.md`, `index.md` and `log.md` when you create or remove one;
 - files you add under `raw/<course>/`;
 - moves into `.trash/` when you remove a course or a source file. Nothing is deleted outright.
@@ -163,6 +171,8 @@ The suite is mutation-checked: deliberately loosening the allowlist, stopping th
 `build.test.mjs` builds a whole site and reads it as a browser would: nothing private is anywhere in it, search index and feed included, and no page loads anything from another site.
 
 Every push runs all of this on Linux, macOS and Windows (`.github/workflows/ci.yml`). The daily publish is a macOS job, so its tests are skipped on Windows.
+
+`plan-draft.test.mjs` and `source-text.test.mjs` cover drafting: a reply cannot publish itself, link to a page that is not there or slip in a date nobody gave it, and Teacher notes are never sent.
 
 The other safety properties have a file each. `reframe.test.mjs`: a date the model changes never publishes, and respelling one is not mistaken for a change. `request-guard.test.mjs`: the local app answers itself and nobody else's web page. `host-visibility.test.mjs`: a password-protected site is never sent to a public repository, and not knowing counts as no. `middleware.test.ts`: the password gate and its limit on guesses. `providers.test.mjs`: a missing key, a rejected key or no connection stops the build with a plain explanation.
 

@@ -15,10 +15,11 @@ import Anthropic from "@anthropic-ai/sdk"
 import { resolveKey } from "./credentials.mjs"
 
 export class ProviderError extends Error {
-  constructor(message, { fatal = false, usage = null } = {}) {
+  constructor(message, { fatal = false, usage = null, cutOff = false } = {}) {
     super(message)
     this.name = "ProviderError"
     this.fatal = fatal
+    this.cutOff = cutOff // the answer was longer than the model may write
     this.usage = usage // tokens billed before the failure, for the spend record
   }
 }
@@ -98,7 +99,7 @@ function anthropicCaller(provider) {
         usage,
       })
     if (res.stop_reason === "max_tokens")
-      throw new ProviderError("rewrite hit max_tokens", { usage })
+      throw new ProviderError("rewrite hit max_tokens", { usage, cutOff: true })
     return {
       text: res.content
         .filter((b) => b.type === "text")
@@ -150,7 +151,8 @@ function openaiCaller(provider) {
       )
     const data = await res.json()
     const choice = data.choices?.[0]
-    if (choice?.finish_reason === "length") throw new ProviderError("rewrite hit max_tokens")
+    if (choice?.finish_reason === "length")
+      throw new ProviderError("rewrite hit max_tokens", { cutOff: true })
     const text = choice?.message?.content
     if (typeof text !== "string" || !text.trim()) throw new ProviderError("empty completion")
     // OpenAI-compatible servers report prompt/completion; many local ones omit

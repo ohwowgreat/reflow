@@ -30,7 +30,7 @@ import {
   template,
   today,
 } from "./course-pages.mjs"
-import { hasGitIdentity } from "./git-identity.mjs"
+import { vaultIdentity } from "./git-identity.mjs"
 import { fullPathProblem } from "./paths.mjs"
 
 export { fill }
@@ -211,14 +211,8 @@ export async function scaffoldVault(root, answers, { git = true } = {}) {
     try {
       await execFile("git", ["init"], { cwd: root })
       await execFile("git", ["add", "-A"], { cwd: root })
-      // Git may not have been told who its user is yet. This commit stays in
-      // the vault, so it can carry a stand-in name rather than not be made.
-      const name = hasGitIdentity(root)
-        ? []
-        : ["-c", "user.name=Reflow setup", "-c", "user.email=setup@reflow.invalid"]
-      await execFile("git", [...name, "commit", "-m", "chore: initialize course wiki"], {
-        cwd: root,
-      })
+      const message = "chore: initialize course wiki"
+      await execFile("git", [...vaultIdentity(root), "commit", "-m", message], { cwd: root })
       versioned = true
     } catch {
       versioned = false

@@ -136,10 +136,10 @@ function courseTable(lines) {
   return { head, first: Math.min(head + 2, end), end }
 }
 
-const appendLog = (wiki, title, note) =>
+const appendLog = (wiki, title, note, op = "update") =>
   editPage(
     join(wiki, "log.md"),
-    (page) => `${page.trimEnd()}\n\n## [${today()}] update | ${title}\n\n${note}\n`,
+    (page) => `${page.trimEnd()}\n\n## [${today()}] ${op} | ${title}\n\n${note}\n`,
   )
 
 const missed = (done) =>
@@ -178,6 +178,40 @@ export async function recordCourse({ root, wiki, course }) {
     `Created in the app: [[classes/${course.code}/${course.code}|${course.name}]] and its assessment register, both private.`,
   )
   return missed({ "the course table in CLAUDE.md": table, "index.md": index, "log.md": log })
+}
+
+// A plan drafted in the app: its line in the index goes under its course's own
+// lines, and the log says what it was drafted from.
+export async function recordPlan({ wiki, dir, rel, title, note }) {
+  const target = rel.replace(/\.md$/, "")
+  const index = await editPage(join(wiki, "index.md"), (page) => {
+    const lines = page.split("\n")
+    const last = lines.findLastIndex((l) =>
+      l
+        .trim()
+        .replace(/^[-*]\s+/, "")
+        .startsWith(`[[${dir}/`),
+    )
+    if (last < 0) return null
+    lines.splice(last + 1, 0, `- [[${target}|${title}]] — draft, not yet reviewed`)
+    return lines.join("\n")
+  })
+  const log = await appendLog(wiki, `Drafted: ${title}`, note, "ingest")
+  return missed({ "index.md": index, "log.md": log })
+}
+
+// "seminar" or "studio" as the vault's own course table has it, or null.
+export async function courseType(root, code) {
+  const page = await readFile(join(root, "CLAUDE.md"), "utf8").catch(() => "")
+  const lines = page.replace(/\r\n/g, "\n").split("\n")
+  const at = courseTable(lines)
+  if (!at) return null
+  const column = cells(lines[at.head]).findIndex((h) => /^type$/i.test(h))
+  const row = lines
+    .slice(at.first, at.end)
+    .map(cells)
+    .find((r) => r[0].replace(/`/g, "") === code)
+  return /^(seminar|studio)$/i.exec(row?.[column] ?? "")?.[1].toLowerCase() ?? null
 }
 
 // `removed` holds the lines taken out, kept with the trashed course so putting

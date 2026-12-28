@@ -228,12 +228,10 @@ function defaultCall(provider, system, onUsage) {
 // place the engine's own model spend is written down; without it the pilot's
 // "under $100 per teacher" gate cannot be answered in December, because
 // nothing else records what a sync cost.
-async function recordUsage(path, provider, rows) {
+export async function recordUsage(path, provider, rows, stage = "reframe") {
   if (!rows.length) return
   const stamp = new Date().toISOString()
-  const lines = rows.map((r) =>
-    JSON.stringify({ ts: stamp, stage: "reframe", model: provider.model, ...r }),
-  )
+  const lines = rows.map((r) => JSON.stringify({ ts: stamp, stage, model: provider.model, ...r }))
   await appendFile(path, lines.join("\n") + "\n")
 }
 

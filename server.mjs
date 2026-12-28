@@ -3,11 +3,13 @@
 //
 // A small HTTP server that runs on the teacher's own machine and serves a
 // browser UI. The vault and the teacher's materials stay on this machine: the
-// app reads and writes them here and sends them nowhere. Three things leave:
+// app reads and writes them here and sends them nowhere. Four things leave:
 // a build sends the pages the teacher approved to the configured model for the
 // student-voice rewrite; previewing the student wording sends that one page,
-// Teacher notes already cut, to the same model, after asking; and "put it
-// online" pushes the finished build to the site host.
+// Teacher notes already cut, to the same model, after asking; drafting a plan
+// sends the text of the source files the teacher ticked, and the few vault pages
+// listed beside them, to the same model; and "put it online" pushes the finished
+// build to the site host.
 //
 // Deliberately framework-free (node:http) and deliberately
 // API-shaped: the UI never touches the filesystem, it calls endpoints. That is
@@ -38,6 +40,13 @@
 //   POST /api/preview           rewrite one page as a build would, without
 //                               publishing it                   {rel, version}
 //
+//   Draft a plan
+//   GET  /api/draft/options?dir=    the course's style and next free numbers
+//   POST /api/draft/check       read the chosen files here and say exactly what
+//                               would be sent; sends nothing    {dir, kind, sources, ...}
+//   POST /api/draft             write a draft, or change one: {checked} or {id, changes}
+//   POST /api/draft/save        make it a new, private page     {id}
+//
 // `version` is what GET /api/page returned. If the page has changed on disk
 // since, the write is refused with a 409 rather than landing on top.
 //
@@ -60,15 +69,26 @@ import { readFile, readdir, mkdir, stat, access, rename, rm } from "node:fs/prom
 import { pipeline } from "node:stream/promises"
 import { join, extname, basename, resolve } from "node:path"
 import { spawn, execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { CONFIG_PATH, loadConfig } from "./config.mjs"
 import { addSourceFile, createCourse, trashCourse } from "./course-workspace.mjs"
 import { isPublic, stripTeacherNotes } from "./filter.mjs"
 import { loadCalendar, checkPageDates } from "./date-check.mjs"
-import { leakProblems, reframeAll } from "./reframe.mjs"
+import { leakProblems, recordUsage, reframeAll } from "./reframe.mjs"
 import { ProviderError } from "./providers.mjs"
 import { EXIT_MARKER } from "./build-log.mjs"
 import { buildState } from "./build-state.mjs"
 import { inside, toRel, vaultRootOf } from "./paths.mjs"
+import { cost } from "./pilot.mjs"
+import {
+  composePage,
+  draftOptions,
+  prepareDraft,
+  prepProblem,
+  saveDraft,
+  writeDraft,
+} from "./plan-draft.mjs"
+import { canRead } from "./source-text.mjs"
 import { nextStep } from "./status.mjs"
 import { refusal } from "./request-guard.mjs"
 import { afterRewrite, beforeRewrite, titleOf } from "./student-page.mjs"
@@ -197,6 +217,7 @@ async function materials() {
       name: basename(file),
       size: s.size,
       ext: extname(file).slice(1).toLowerCase(),
+      readable: canRead(file),
       modified: s.mtimeMs,
     })
   }
@@ -279,6 +300,106 @@ async function previewRewrite(rel, version) {
     warnings: said.some((l) => l.includes("⚠"))
       ? said.filter((l) => !/^reframe: \d+\//.test(l))
       : [],
+  }
+}
+
+// ── Drafting a plan ─────────────────────────────────────────────────────────
+// Two steps on purpose. The first reads the files on this machine and says what
+// would be sent; only the second sends it, and it sends what the first one
+// showed. Both are kept in memory: an unsaved draft is not part of the vault,
+// and what gets saved is what the model wrote and this server checked, not
+// whatever a browser posts back.
+
+const PROVIDER = cfg.provider
+const checkedDrafts = new Map()
+const writtenDrafts = new Map()
+const keep = (map, value) => {
+  const id = randomUUID()
+  map.set(id, value)
+  if (map.size > 30) map.delete(map.keys().next().value)
+  return id
+}
+
+function modelName() {
+  if (PROVIDER.kind === "anthropic") return `Claude (${PROVIDER.model})`
+  const { hostname, host } = new URL(PROVIDER.baseUrl)
+  return /^(localhost|127\.|\[?::1)/.test(hostname)
+    ? `${PROVIDER.model}, running on this computer`
+    : `${PROVIDER.model} at ${host}`
+}
+
+// From a short draft that is right first time to a long one that needs a second
+// try. Null when the model's price is not known: no figure beats a wrong one.
+function costRange(chars) {
+  const usage = (output) => ({ input: Math.ceil(chars / 3), output, cacheRead: 0, cacheWrite: 0 })
+  if (PROVIDER.kind !== "anthropic") return null
+  const low = cost(PROVIDER.model, usage(2500))
+  return low === null ? null : { low, high: 2 * cost(PROVIDER.model, usage(9000)) }
+}
+
+async function checkDraft(input) {
+  const chosen = Array.isArray(input.sources) ? [...new Set(input.sources)] : []
+  const code = basename(String(input.dir ?? ""))
+  const sources = []
+  for (const rel of chosen) {
+    const full = await safeRawFile(rel)
+    if (![code, "shared"].includes(rel.split("/")[0]))
+      throw new UserError("Choose files from this course or from Shared.")
+    sources.push({ rel, full })
+  }
+  const prep = await prepareDraft({ cfg, vault: VAULT, root: VAULT_ROOT, input, sources })
+  const problem = prepProblem(prep)
+  return {
+    checked: problem ? null : keep(checkedDrafts, prep),
+    problem,
+    to: modelName(),
+    files: prep.files.map((f) => ({
+      rel: f.rel,
+      problem: f.problem ?? null,
+      words: f.text ? f.text.split(/\s+/).filter(Boolean).length : 0,
+    })),
+    pages: prep.pages.map((p) => ({ rel: p.rel, title: p.title })),
+    dates: prep.when.dates,
+    skipped: prep.when.skipped,
+    short: prep.when.short,
+    cost: costRange(prep.chars),
+  }
+}
+
+async function draftPlan({ checked, id, changes }) {
+  const before = id ? writtenDrafts.get(id) : null
+  const prep = before?.prep ?? checkedDrafts.get(checked)
+  if (!prep) throw new UserError("That is no longer in memory. Check what will be sent again.", 404)
+  const asked = String(changes ?? "").trim()
+  if (before && !asked) throw new UserError("Say what should be different.")
+  if (asked.length > 5000) throw new UserError("Keep the changes under 5,000 characters.")
+  const written = await writeDraft(prep, {
+    provider: PROVIDER,
+    earlier: before ? { ...before.reply, changes: asked } : undefined,
+    onUsage: (rows) => recordUsage(join(HERE, "pilot-usage.jsonl"), PROVIDER, rows, "draft"),
+  })
+  const { problems, ...reply } = written
+  const page = composePage(prep, reply)
+  const { body } = splitFrontmatter(page.text)
+  return {
+    id: keep(writtenDrafts, { prep, reply }),
+    title: page.title,
+    rel: page.rel,
+    html: previewHtml(stripTeacherNotes(body).body),
+    notesHtml: previewHtml(body.slice(stripTeacherNotes(body).body.length)),
+    problems,
+  }
+}
+
+async function keepDraft(id) {
+  const draft = writtenDrafts.get(id)
+  if (!draft) throw new UserError("That draft is no longer in memory, or is already saved.", 404)
+  writtenDrafts.delete(id) // a second click must not save it twice
+  try {
+    return await saveDraft({ vault: VAULT, root: VAULT_ROOT, ...draft })
+  } catch (err) {
+    writtenDrafts.set(id, draft)
+    throw err
   }
 }
 
@@ -467,6 +588,27 @@ const server = createServer(async (req, res) => {
       const { rel, version } = await readBody(req)
       return json(res, 200, await previewRewrite(rel, version))
     }
+
+    if (path === "/api/draft/options")
+      return json(
+        res,
+        200,
+        await draftOptions({
+          cfg,
+          vault: VAULT,
+          root: VAULT_ROOT,
+          dir: url.searchParams.get("dir"),
+        }),
+      )
+
+    if (req.method === "POST" && path === "/api/draft/check")
+      return json(res, 200, await checkDraft(await readBody(req)))
+
+    if (req.method === "POST" && path === "/api/draft")
+      return json(res, 200, await draftPlan(await readBody(req)))
+
+    if (req.method === "POST" && path === "/api/draft/save")
+      return json(res, 201, await keepDraft((await readBody(req)).id))
 
     if (path === "/api/material") {
       const full = await safeRawFile(url.searchParams.get("rel"))
