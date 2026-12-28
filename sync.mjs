@@ -92,6 +92,12 @@ for (const { rel, raw, fm, fmLen } of published) {
   const tn = stripTeacherNotes(body)
   body = tn.body
   if (tn.stripped) strippedCount++
+  // Cut all the same, but the page should use the schema's own heading.
+  if (tn.variant)
+    console.log(
+      `teacher-notes: ${rel} — cut everything from "${tn.variant.slice(0, 60)}" on, reading it as the ` +
+        `teacher-only section. Use the heading "## Teacher notes" to make that explicit.`,
+    )
   // The section must be last; anything under a later heading was removed with
   // it. Say so, because the vault page is what needs fixing.
   if (tn.headingsAfter)
@@ -153,6 +159,7 @@ const reframeStats = await reframeAll(
     provider: cfg.provider,
     spelling: cfg.site.spelling,
     extraMarkers: cfg.leakMarkers,
+    calendar,
     disabled: process.env.REFRAME === "off",
   },
 )

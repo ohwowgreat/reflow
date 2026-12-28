@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto"
 import { readFile, writeFile, appendFile } from "node:fs/promises"
 import { makeCaller, providerId, ProviderError } from "./providers.mjs"
+import { rewriteDateProblems } from "./date-check.mjs"
 
 // Bump when the SYSTEM prompt changes — invalidates every cache entry, forcing
 // a full re-run on the next sync.
@@ -98,8 +99,10 @@ const LEAK_MARKERS = [
   /student-facing/i,
   /teacher-facing/i,
   // The reserved teacher-only section is stripped before the model ever sees
-  // the page; if the heading appears in *output*, the model invented it.
-  /^##\s+Teacher notes/im,
+  // the page. A mention that is still here is either the model's invention or a
+  // shape the strip does not cut at, such as a table row. Capitalised only:
+  // "your teacher notes your progress" is ordinary prose.
+  /\bTeacher(?:['’]s|s['’]?)?[ -][Nn]otes\b/,
   // Frontmatter vocabulary leaking into prose.
   /publish:\s*public/i,
 ]
@@ -214,7 +217,8 @@ async function recordUsage(path, provider, rows) {
 // Rewrite every page body in `pages` (array of {rel, body}) in place.
 // Options: cachePath + provider (required), spelling, extraMarkers (strings
 // from config, matched case-insensitively as literals), disabled (REFRAME=off),
-// call (test injection), log. Returns {cached, rewritten, kept} counts; `kept`
+// calendar (from loadCalendar, for the date comparison), call (test
+// injection), log. Returns {cached, rewritten, kept} counts; `kept`
 // pages shipped with the filtered-but-unreframed body and were warned about.
 export async function reframeAll(pages, opts) {
   const { cachePath, provider, spelling = "US", disabled = false, log = console.log } = opts
@@ -232,6 +236,11 @@ export async function reframeAll(pages, opts) {
   // back to its existing cache entry verbatim — no model call, no content/
   // diff — and keeps its old entry, so the eventual full run still re-rewrites
   // it. Manual runs only; auto-sync never sets it.
+  //
+  // A stored rewrite is only reused if its dates still match the page. That
+  // catches rewrites cached before this check existed, and it stops a pilot run
+  // from publishing the old dates of a page that has since been rescheduled.
+  const datesOf = (page, output) => rewriteDateProblems(page.body, output, opts.calendar)
   const pilot = process.env.REFRAME_PILOT ? new RegExp(process.env.REFRAME_PILOT) : null
 
   const hits = []
@@ -240,7 +249,8 @@ export async function reframeAll(pages, opts) {
   for (const page of pages) {
     const hash = hashOf(page.body)
     const entry = cache.pages[page.rel]
-    if (entry && entry.hash === hash) hits.push({ page, hash, body: entry.body })
+    if (entry && datesOf(page, entry.body).length) misses.push({ page, hash })
+    else if (entry && entry.hash === hash) hits.push({ page, hash, body: entry.body })
     else if (pilot && !pilot.test(page.rel) && entry) held.push({ page, body: entry.body })
     else misses.push({ page, hash })
   }
@@ -264,13 +274,17 @@ export async function reframeAll(pages, opts) {
     const call = opts.call ?? defaultCall(provider, system, (u) => usageRows.push(u))
     let done = 0
     await pool(misses, CONCURRENCY, async ({ page, hash }) => {
-      let output, problems
+      let output, problems, dateProblems
+      const check = () => {
+        dateProblems = datesOf(page, output)
+        problems = [...dateProblems, ...problemsIn(page.rel, page.body, output, extraMarkers)]
+      }
       try {
         output = await call(page.rel, page.body)
-        problems = problemsIn(page.rel, page.body, output, extraMarkers)
+        check()
         if (problems.length) {
           output = await call(page.rel, page.body, problems)
-          problems = problemsIn(page.rel, page.body, output, extraMarkers)
+          check()
         }
       } catch (err) {
         // Fatal (auth/config/unreachable-endpoint) errors abort the sync —
@@ -278,6 +292,16 @@ export async function reframeAll(pages, opts) {
         // been touched yet.
         if (!(err instanceof ProviderError) || err.fatal) throw err
         log(`reframe: ⚠ ${page.rel} failed (${err.message}) — publishing unreframed`)
+        kept.push(page.rel)
+        done++
+        return
+      }
+      // Tone problems ship with a warning; a wrong date does not ship at all.
+      // The unrewritten page has already passed the date lint, so it is the
+      // version students can act on.
+      if (dateProblems.length) {
+        log(`reframe: ⚠ ${page.rel} changed dates in the rewrite — publishing unreframed:`)
+        for (const p of dateProblems) log(`    ${p}`)
         kept.push(page.rel)
         done++
         return

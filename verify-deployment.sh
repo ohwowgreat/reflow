@@ -66,8 +66,12 @@ status=$(awk 'toupper($1) ~ /^HTTP\// && $2 ~ /^[0-9]+$/ {s=$2} END{print s}' "$
 
 if [ "$status" = "302" ]; then
   ok "correct password accepted ($status)"
+  # Advice, not a failure: the gate works, but guessing is only slowed, never
+  # stopped, so length is what makes it hopeless.
+  [ "${#PW}" -ge 12 ] || printf '  ! %s\n' \
+    "this password is short enough to guess in time; three or four random words are safer"
 else
-  no "sign-in failed with status $status (401 means the password did not match)"
+  no "sign-in failed with status $status (401: wrong password; 429: too many wrong tries, wait 15 minutes)"
   PW=""; echo; echo "  $pass passed, $fail failed"; exit 1
 fi
 

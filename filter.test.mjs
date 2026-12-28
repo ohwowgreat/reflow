@@ -95,7 +95,7 @@ test("stripTeacherNotes: truncates to end of file, even under later headings", (
   assert.equal(out.body.trim(), "# Lesson")
 })
 
-test("stripTeacherNotes: case and spacing insensitive, but H2 only", () => {
+test("stripTeacherNotes: case and spacing insensitive", () => {
   for (const heading of [
     "## Teacher notes",
     "## teacher notes",
@@ -106,15 +106,67 @@ test("stripTeacherNotes: case and spacing insensitive, but H2 only", () => {
     assert.equal(out.stripped, true, `should strip on: ${heading}`)
     assert.doesNotMatch(out.body, /drop/)
   }
-  // Not an H2: a mention in prose or a deeper heading must not truncate a page.
-  for (const notAHeading of [
+})
+
+test("stripTeacherNotes: near misses of the heading strip too, and are reported", () => {
+  // The schema has one spelling; people have many. Each of these once
+  // published the whole section verbatim.
+  for (const marker of [
     "### Teacher notes",
-    "Teacher notes are elsewhere",
-    "#### Teacher notes",
+    "# Teacher notes",
+    "###### Teacher notes",
+    "## Teacher's notes",
+    "## Teacher’s notes",
+    "## Teachers' notes",
+    "## Teacher note",
+    "## Teacher-notes",
+    "## **Teacher notes**",
+    "## 🔒 Teacher notes",
+    "## Private teacher notes",
+    "## Teaching notes",
+    "## Notes for the teacher",
+    "## Notes to teachers",
+    "## Teacher only",
+    "## Teacher-only: logistics",
+    "> ## Teacher notes",
+    "**Teacher notes**",
+    "**Teacher notes:** drop",
+    "__Teacher notes__",
+    "Teacher notes",
+    "Teacher notes:",
+    "Teacher notes (private)",
+    "Teacher notes\n-------------",
+    "> [!note] Teacher notes",
+    "> [!warning]- Teacher notes",
+    "- Teacher notes: drop",
   ]) {
-    const out = stripTeacherNotes(`# T\n\nkeep\n\n${notAHeading}\nmore\n`)
-    assert.equal(out.stripped, false, `should not strip on: ${notAHeading}`)
+    const out = stripTeacherNotes(`# T\n\nkeep\n\n${marker}\ndrop\n`)
+    assert.equal(out.stripped, true, `should strip on: ${marker}`)
+    assert.equal(out.body, "# T\n\nkeep\n", `should leave nothing behind: ${marker}`)
+    assert.ok(out.variant, `should be reported as a variant: ${marker}`)
   }
+  assert.equal(stripTeacherNotes("# T\n\n## Teacher notes\nx\n").variant, null)
+})
+
+test("stripTeacherNotes: a mention in prose does not truncate the page", () => {
+  for (const prose of [
+    "Teacher notes are elsewhere",
+    "Your teacher notes your progress each week.",
+    "Bring the notes for the teacher to sign.",
+    "This door is teacher only after 4pm.",
+    "## Notes",
+    "## Notes for the test",
+    "## What a teacher does",
+  ]) {
+    const out = stripTeacherNotes(`# T\n\nkeep\n\n${prose}\nmore\n`)
+    assert.equal(out.stripped, false, `should not strip on: ${prose}`)
+  }
+})
+
+test("leakProblems: a Teacher notes mention the strip leaves behind is flagged", () => {
+  for (const line of ["| Teacher notes | bring keys |", "<summary>Teacher notes</summary>"])
+    assert.ok(leakProblems(line).length, `should flag: ${line}`)
+  assert.deepEqual(leakProblems("Your teacher notes your progress each week."), [])
 })
 
 test("stripTeacherNotes: a page without the section is untouched", () => {

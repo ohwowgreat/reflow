@@ -6,6 +6,7 @@
 // The one thing automation removes is the human diff review, so this script
 // is deliberately cowardly:
 //   - it only publishes from a clean `main` that fast-forwards to origin;
+//   - it never pushes a password-protected site to a public repository;
 //   - it never publishes a run whose sync output carries a ⚠ warning — it
 //     sends a desktop notification instead, and the next scheduled run retries
 //     (failed rewrites are never cached, so nothing gets stuck);
@@ -21,6 +22,7 @@
 
 import { execFileSync, execSync } from "node:child_process"
 import { loadConfig } from "./config.mjs"
+import { sendProblem } from "./host-visibility.mjs"
 
 process.chdir(import.meta.dirname)
 process.env.PATH = `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`
@@ -71,6 +73,15 @@ if (dirty) {
 }
 
 if (sh("git remote").includes("origin")) {
+  const problem = await sendProblem({
+    remote: sh("git remote get-url --push origin"),
+    password: cfg.site.password,
+  })
+  if (problem) {
+    notify("blocked", problem[0] + " " + problem[1])
+    console.log(problem.join("\n"))
+    process.exit(1)
+  }
   try {
     sh("git pull --ff-only origin main", { stdio: ["ignore", "pipe", "pipe"] })
   } catch (err) {

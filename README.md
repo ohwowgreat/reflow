@@ -15,11 +15,12 @@ Landing page: https://reflow.classroomtools.io
 ## The safety chain, in order
 
 1. **Allowlist.** A page ships only if its frontmatter says `publish: public`. No key, any other value, a typo — private. There is no exception list to maintain.
-2. **Structural teacher-notes strip.** Everything from a page's `## Teacher notes` heading to the end of the file is removed before anything else happens. The failure mode is over-stripping, never leaking.
+2. **Structural teacher-notes strip.** Everything from a page's `## Teacher notes` heading to the end of the file is removed before anything else happens. Near misses count too: a heading of any level, or a line that is only a label, such as `### Teacher's notes`, `**Teacher notes**` or `Notes for the teacher:`. The sync says which page to tidy. The failure mode is over-stripping, never leaking.
 3. **Blocking date lint.** Every published date is checked against the vault's academic calendar page (`term_start` / `term_end` / `holidays` in its frontmatter): a weekday that doesn't match its date, a date outside the term, or a session on a holiday **aborts the run** before the model spends anything and before `content/` changes. Override deliberately with `DATECHECK=warn`.
-4. **Reframe with tripwires.** The model rewrites surviving pages into student voice (it handles _tone_, never _secrecy_ — the filter already ran). Output is scanned for teacher-voice fragments and invented links; one corrective retry, then a loud ⚠ warning. Warned rewrites are never cached, so they retry every run until fixed.
+4. **Reframe with tripwires.** The model rewrites surviving pages into student voice (it handles _tone_, never _secrecy_ — the filter already ran). Output is scanned for teacher-voice fragments and invented links; one corrective retry, then a loud ⚠ warning. Warned rewrites are never cached, so they retry every run until fixed. Dates get a stricter rule, because the lint in step 3 ran before the model did: every date in the rewrite must already be in the page it came from. If one still is not after the retry, the rewrite is dropped and the page publishes unrewritten, with a ⚠.
 5. **Fail-closed auto-publish.** `auto-sync.mjs` publishes nothing if the repo is dirty, if sync exits nonzero, or if the output contains any ⚠ — it notifies and retries next run.
-6. **Password gate.** `middleware.ts` fronts every route on Vercel. No `SITE_PASSWORD` configured → the site serves nothing (503), not everything.
+6. **Password gate.** `middleware.ts` fronts every route on Vercel. No `SITE_PASSWORD` configured → the site serves nothing (503), not everything. Thirty different wrong guesses from one network in fifteen minutes and it stops listening to that network until the time is up; see [Hosting](#hosting-one-time-setup) for what that does not cover.
+7. **Private repository.** The password protects the site, not the repository the site is built from, and `content/` is committed there in full. Both ways of publishing check first, and refuse to send a password-protected site to a repository strangers can read. Override deliberately with `PUBLIC_REPO=allow`.
 
 The reframe cache (`reframe-cache.json`, committed) keys on provider + model + prompt version + page body: unchanged pages cost zero model calls, so a daily publish of an unchanged vault is free.
 
@@ -54,7 +55,7 @@ npm run doctor # check the whole install, in plain language
 - **Files** — every planning page and source file in one list, searchable and filterable by kind and course. Drop files in to add them to `raw/<course>/`; originals are never published. Adding never replaces: a different file under a name that is already taken is refused, with a message saying to move the existing one to Trash or rename the new one. A source file can be downloaded, or moved to `.trash/files/`.
 - **Publish** — two steps. **Build** says how many pages will go to students, warns up front if a live page has a date problem that will stop the build, streams the log, and then says in one sentence whether anything was written for students. **Put it online** is one click that snapshots the build and sends it to your host, with the git underneath it never surfacing. If the send fails, students keep seeing the previous version.
 
-The server binds to `127.0.0.1` only, so it is not reachable from the school network. It changes the vault only in response to something you clicked:
+The server binds to `127.0.0.1` only, so it is not reachable from the school network, and it refuses requests that come from any other web page open in your browser. It changes the vault only in response to something you clicked:
 
 - the `publish:` key on a page you published or removed;
 - a page's body, when you save an edit;
@@ -68,7 +69,31 @@ It is deliberately API-shaped (the UI calls endpoints, never the filesystem), wh
 
 ### Hosting (one-time setup)
 
-Until a host is connected, the app builds on this machine and says so; **Put it online** appears once there is somewhere to send the build. To connect one: push this folder to a GitHub repository of your own, import that repository into Vercel (build command and output directory are preconfigured in `vercel.json`), then `vercel env add SITE_PASSWORD`. After that, putting a build online is the one click in the Publish view. Set `site.baseUrl` to the site's address and the app links to it from the header.
+**The repository must be private.** Every published page is committed to it, so a public one hands out the whole site without the password. A fresh copy of this project still points at the project's own public repository, so the app refuses to send anything until you connect one of your own:
+
+1. Create an empty **private** repository on GitHub.
+2. Point this folder at it, then send it once:
+
+   ```bash
+   git remote set-url origin https://github.com/YOU/YOUR-SITE.git
+   ```
+
+   ```bash
+   git push -u origin main
+   ```
+
+   If this folder has no `origin` yet, use `git remote add origin` in place of `git remote set-url origin`.
+
+3. Import that repository into Vercel. The build command and output directory are preconfigured in `vercel.json`.
+4. Set the class password, then redeploy so it takes effect:
+
+   ```bash
+   vercel env add SITE_PASSWORD
+   ```
+
+After that, putting a build online is the one click in the Publish view. Set `site.baseUrl` to the site's address and the app links to it from the header.
+
+**Choose a long password.** Three or four random words are easy to read off a whiteboard and hopeless to guess. The limit on wrong guesses is counted in memory by each running copy of the gate, so it slows a determined guesser rather than stopping one. For a count kept by the host itself, add a rate limit rule in Vercel under your project's Firewall: path equals `/login`, method equals `POST`, 100 requests per 10 minutes by IP address. Everyone at school usually shares one address, so set it above the number of students who might sign in at once.
 
 **To publish daily by itself** (macOS): `./install-autosync.sh`.
 
@@ -123,7 +148,7 @@ The cache keys on the provider, so switching models re-rewrites every page once 
 npm test
 ```
 
-`filter.test.mjs` asserts the safety properties directly against `filter.mjs`, `reframe.mjs`, and `date-check.mjs`: the allowlist rejects every near-miss of `publish: public`, the teacher-notes strip truncates to end of file even when the section is misplaced, links to withheld pages never survive, internal frontmatter keys never ship, the leak tripwires fire on teacher voice and stay quiet on ordinary student prose, and the date lint catches wrong weekdays, out-of-term dates, and holidays.
+`filter.test.mjs` asserts the safety properties directly against `filter.mjs`, `reframe.mjs`, and `date-check.mjs`: the allowlist rejects every near-miss of `publish: public`, the teacher-notes strip truncates to end of file even when the section is misplaced or its heading is a near miss, links to withheld pages never survive, internal frontmatter keys never ship, the leak tripwires fire on teacher voice and stay quiet on ordinary student prose, and the date lint catches wrong weekdays, out-of-term dates, and holidays.
 
 **Treat a red test as a publish blocker, not a style nit.** Each one stands for something a teacher is trusting the pipeline with, so a failure means something that should have stayed on their machine is about to reach students.
 
@@ -133,9 +158,11 @@ The suite is mutation-checked: deliberately loosening the allowlist, stopping th
 
 `course-workspace.test.mjs` covers creating and removing a course: that a course name becomes a code safe for filenames, that the starter pages carry no `publish:` key and keep Teacher notes last, and that a removed course leaves the config and lands in `.trash/` with its pages and source files.
 
+The other safety properties have a file each. `reframe.test.mjs`: a date the model changes never publishes, and respelling one is not mistaken for a change. `request-guard.test.mjs`: the local app answers itself and nobody else's web page. `host-visibility.test.mjs`: a password-protected site is never sent to a public repository, and not knowing counts as no. `middleware.test.ts`: the password gate and its limit on guesses.
+
 ### The deployed half
 
-The password gate is Vercel Edge Middleware, so it does not exist until the site is deployed. Nothing you run locally touches it. Once the site is up:
+The password gate is Vercel Edge Middleware. The tests above call it as a function; only the deployed site shows that it is really in front of every page. Once the site is up:
 
 ```bash
 ./verify-deployment.sh https://your-site.vercel.app

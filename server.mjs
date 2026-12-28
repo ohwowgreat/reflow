@@ -53,6 +53,7 @@ import { loadCalendar, checkPageDates } from "./date-check.mjs"
 import { leakProblems } from "./reframe.mjs"
 import { EXIT_MARKER } from "./build-log.mjs"
 import { nextStep } from "./status.mjs"
+import { refusal } from "./request-guard.mjs"
 
 const HERE = import.meta.dirname
 const PORT = Number(process.env.PORT ?? 4600)
@@ -325,12 +326,19 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`)
   const path = url.pathname
 
+  const refused = refusal({ method: req.method, path, headers: req.headers })
+  if (refused) return json(res, 403, { error: refused })
+
   try {
     if (path === "/" || path === "/index.html") {
       const html = await readFile(join(HERE, "ui", "index.html"), "utf8")
       res.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
+        // No framing: a page that cannot call the API could still lay this one
+        // invisibly under the teacher's cursor and borrow a click.
+        "content-security-policy": "frame-ancestors 'none'",
+        "x-frame-options": "DENY",
       })
       return res.end(html)
     }

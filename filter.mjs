@@ -13,21 +13,46 @@
 // appearing anywhere but at the start of a line all fail safe to private.
 export const isPublic = (frontmatter) => /^publish:\s*["']?public["']?\s*$/m.test(frontmatter)
 
-// The reserved teacher-only tail. Everything from the first `## Teacher notes`
-// heading to the END OF FILE is removed: structural truncation, not section
+// The reserved teacher-only tail. Everything from the first Teacher notes
+// marker to the END OF FILE is removed: structural truncation, not section
 // parsing, so content below it can never survive, even under later headings
 // (which are themselves a schema violation). The failure mode is over-
-// stripping, never leaking. Returns {body, stripped, headingsAfter} — the last
-// flag lets the caller warn about a misplaced section without changing what is
-// removed.
+// stripping, never leaking.
+//
+// The schema has one spelling, `## Teacher notes`. A page typed by a person has
+// several, and a near miss that publishes the whole section is the one failure
+// this file exists to prevent. So two shapes count as the marker:
+//
+//   a heading of any level containing the phrase   ### 🔒 Teacher's notes
+//   a line that is only the phrase, or opens with  **Teacher notes**
+//   it as a label, whatever markup it wears        > [!note] Teacher notes:
+//
+// A sentence that merely mentions teacher notes is neither, and leaves the page
+// alone; the tripwire in reframe.mjs reports the mentions worth a look.
+const NOTES_PHRASE =
+  "(?:(?:teacher(?:['’]s|s['’]?)?|teaching)[ \\t-]+notes?" +
+  "|notes?[ \\t]+(?:for|to)[ \\t]+(?:the[ \\t]+)?teachers?" +
+  "|teachers?[ \\t-]+only)(?![\\p{L}\\p{N}])"
+const NOTES_MARKER = new RegExp(
+  // Setext headings need no case of their own: their text line is a bare label.
+  `^[ \\t>]*#{1,6}[ \\t].*?(?<![\\p{L}\\p{N}])${NOTES_PHRASE}.*$` +
+    `|^(?:[^\\p{L}\\n|]*|[ \\t>]*\\[![\\w-]+\\][^\\p{L}\\n|]*)${NOTES_PHRASE}` +
+    `[*_]*[ \\t]*(?:\\([^)\\n]*\\))?[*_]*[ \\t]*(?::.*)?$`,
+  "imu",
+)
+
+// Returns {body, stripped, headingsAfter, variant}. `headingsAfter` lets the
+// caller warn about a misplaced section and `variant` about a marker that is
+// not the schema's own, neither changing what is removed.
 export function stripTeacherNotes(body) {
-  const m = body.match(/^##[ \t]+teacher notes\b.*$/im)
-  if (!m) return { body, stripped: false, headingsAfter: false }
+  const m = body.match(NOTES_MARKER)
+  if (!m) return { body, stripped: false, headingsAfter: false, variant: null }
   const tail = body.slice(m.index + m[0].length)
   return {
     body: body.slice(0, m.index).trimEnd() + "\n",
     stripped: true,
     headingsAfter: /^##[ \t]/m.test(tail),
+    variant: /^##[ \t]+teacher notes\b/i.test(m[0]) ? null : m[0].trim(),
   }
 }
 

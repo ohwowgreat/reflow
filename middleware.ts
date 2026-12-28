@@ -17,6 +17,9 @@
 // knowledge of the password without containing it, and every cookie becomes
 // invalid the moment the password changes. Bump SESSION_VERSION to force
 // every existing session to re-authenticate.
+//
+// Wrong guesses are limited per network; see "Guess limiting" below for what
+// that does and does not cover.
 
 import cfg from "./wiki-site.config.json"
 
@@ -49,7 +52,15 @@ export default async function middleware(request: Request): Promise<Response | u
   const url = new URL(request.url)
   const path = url.pathname
   const sessionToken = await token(secret)
-  const authed = safeEqual(parseCookie(request.headers.get("cookie"), COOKIE), sessionToken)
+  const network = networkOf(request)
+
+  // The cookie is computable from the password, so a made-up cookie is a guess
+  // like any other, and checking it for free would be a way round the limit on
+  // the form. Refused before it is compared, or a right guess would show.
+  const cookie = parseCookie(request.headers.get("cookie"), COOKIE)
+  if (cookie && tooManyGuesses("cookie", network)) return tooMany("/")
+  const authed = safeEqual(cookie, sessionToken)
+  if (cookie && !authed) recordGuess("cookie", network, cookie)
 
   // Log out: clear the cookie and return to the login page.
   if (path === "/logout") {
@@ -60,22 +71,102 @@ export default async function middleware(request: Request): Promise<Response | u
   if (path === "/login" && request.method === "POST") {
     const form = await request.formData()
     const next = sanitizeNext(url.searchParams.get("next"))
-    if (String(form.get("password") ?? "") === secret) {
-      return redirect(next, setCookie(sessionToken))
-    }
-    return html(loginPage({ error: true, next }), 401)
+    if (tooManyGuesses("password", network)) return tooMany(next)
+    // Compared as tokens: constant-time, and what is remembered about a wrong
+    // guess is never the text someone typed.
+    const typed = String(form.get("password") ?? "")
+    const guess = typed ? await token(typed) : ""
+    if (safeEqual(guess, sessionToken)) return redirect(next, setCookie(sessionToken))
+    if (guess) recordGuess("password", network, guess)
+    return html(loginPage({ error: WRONG_PASSWORD, next }), 401)
   }
 
   // Login page (already-authed visitors skip straight in).
   if (path === "/login") {
     if (authed) return redirect("/")
-    return html(loginPage({ error: false, next: sanitizeNext(url.searchParams.get("next")) }))
+    return html(loginPage({ error: "", next: sanitizeNext(url.searchParams.get("next")) }))
   }
 
   // Everything else requires a valid session.
   if (authed) return // continue to the site
-  return redirect(`/login?next=${encodeURIComponent(path + url.search)}`)
+  // A cookie that got this far is stale (the password changed). Clear it.
+  return redirect(
+    `/login?next=${encodeURIComponent(path + url.search)}`,
+    cookie ? clearCookie() : undefined,
+  )
 }
+
+// ── Guess limiting ───────────────────────────────────────────────────────────
+//
+// A class shares one password and, on the school network, one address. So this
+// counts DISTINCT wrong guesses rather than attempts: thirty students making
+// the same typo, or thirty browsers still holding last term's cookie, are one
+// guess, while a script working through a word list is a new one every time.
+// The form and the cookie are counted apart, so someone hammering the form
+// cannot shut out classmates who are already signed in.
+//
+// The counts live in memory, in each running copy of this function. The host
+// may run several and restarts them freely, so this slows guessing rather than
+// ending it. A long password is what makes the remaining rate hopeless, and a
+// firewall rule on /login (see the README) is counted by the host itself.
+
+const MAX_GUESSES = 30
+const WINDOW_MS = 15 * 60 * 1000
+const MAX_TRACKED = 5000 // bounds memory if someone cycles through addresses
+
+type Bucket = { since: number; guesses: Set<string> }
+const buckets = new Map<string, Bucket>()
+
+function tooManyGuesses(kind: string, network: string): boolean {
+  const key = `${kind} ${network}`
+  const bucket = buckets.get(key)
+  if (!bucket) return false
+  if (Date.now() - bucket.since >= WINDOW_MS) {
+    buckets.delete(key)
+    return false
+  }
+  return bucket.guesses.size >= MAX_GUESSES
+}
+
+function recordGuess(kind: string, network: string, guess: string): void {
+  const key = `${kind} ${network}`
+  let bucket = buckets.get(key)
+  if (!bucket) {
+    if (buckets.size >= MAX_TRACKED) buckets.delete(buckets.keys().next().value!) // the oldest
+    bucket = { since: Date.now(), guesses: new Set() }
+    buckets.set(key, bucket)
+  }
+  bucket.guesses.add(guess.slice(0, 64))
+}
+
+// The host sets these headers itself and discards any the visitor sends. An
+// IPv6 visitor owns a whole /64, so that is what counts as one network.
+function networkOf(request: Request): string {
+  const ip = (
+    request.headers.get("x-real-ip") ??
+    request.headers.get("x-forwarded-for")?.split(",")[0] ??
+    "unknown"
+  ).trim()
+  if (!ip.includes(":") || ip.includes(".")) return ip
+  const [head, tail] = ip.toLowerCase().split("::")
+  const left = head ? head.split(":") : []
+  const right = tail ? tail.split(":") : []
+  const zeros = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length)
+  return [...left, ...Array<string>(zeros).fill("0"), ...right]
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")
+}
+
+function tooMany(next: string): Response {
+  const res = html(loginPage({ error: TOO_MANY, next }), 429)
+  res.headers.set("retry-after", String(WINDOW_MS / 1000))
+  return res
+}
+
+const WRONG_PASSWORD = "That password didn’t work. Try again."
+const TOO_MANY =
+  "Too many wrong passwords from this network. Wait 15 minutes, then try again with the password from your teacher."
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -139,9 +230,9 @@ function sanitizeNext(next: string | null): string {
   return next
 }
 
-function loginPage(opts: { error: boolean; next: string }): string {
+function loginPage(opts: { error: string; next: string }): string {
   const action = `/login?next=${encodeURIComponent(opts.next)}`
-  const error = opts.error ? `<p class="error">That password didn’t work. Try again.</p>` : ""
+  const error = opts.error ? `<p class="error">${opts.error}</p>` : ""
   return `<!doctype html>
 <html lang="en">
 <head>

@@ -11,6 +11,8 @@
 // behavior everything else here follows.
 
 import { execFileSync, spawnSync } from "node:child_process"
+import { loadConfig } from "./config.mjs"
+import { sendProblem } from "./host-visibility.mjs"
 
 const HERE = import.meta.dirname
 const git = (args) =>
@@ -38,6 +40,21 @@ if (!remote) {
   console.log("No online destination is connected yet.")
   console.log("This is a one-time setup: create a repository on your host and connect it,")
   console.log("then this button does the rest every time. The README walks through it.")
+  process.exit(1)
+}
+
+// Before the snapshot, not just before the send: a refusal should leave
+// nothing half done. An unreadable config counts as password-protected.
+const password = await loadConfig().then(
+  (cfg) => cfg.site.password,
+  () => true,
+)
+const problem = await sendProblem({
+  remote: quiet(["remote", "get-url", "--push", "origin"]) ?? remote,
+  password,
+})
+if (problem) {
+  for (const line of problem) console.log(line)
   process.exit(1)
 }
 

@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process"
 import { loadConfig, CONFIG_PATH } from "./config.mjs"
 import { parseCalendar } from "./date-check.mjs"
 import { isPublic } from "./filter.mjs"
+import { remoteVisibility } from "./host-visibility.mjs"
 import { resolveKey } from "./credentials.mjs"
 
 const HERE = import.meta.dirname
@@ -218,6 +219,34 @@ try {
     "this folder is not a git repository",
     "Publishing needs one. Run: git init && git add -A && git commit -m 'initial'",
   )
+}
+
+// ── Is the repository as private as the site? ───────────────────────────────
+
+try {
+  const remote = execFileSync("git", ["remote", "get-url", "--push", "origin"], {
+    cwd: HERE,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  }).trim()
+  if (cfg && cfg.site.password !== false) {
+    const visibility = await remoteVisibility(remote)
+    if (visibility === "public")
+      bad(
+        "Repository",
+        "it is public, so every page can be read there without the site password",
+        "Make it private in its settings on the host, or connect a private one of your own (README, Hosting).",
+      )
+    else if (visibility === "private") ok("Repository", "private")
+    else
+      warn(
+        "Repository",
+        "could not check whether it is private",
+        "Open its address in a private browser window. You should be asked to sign in, or told it does not exist.",
+      )
+  }
+} catch {
+  // No git, or no destination connected yet: nothing to check.
 }
 
 // install-autosync.sh names the job after this directory.

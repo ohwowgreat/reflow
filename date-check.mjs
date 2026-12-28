@@ -196,6 +196,99 @@ export function checkPublishedDates(pages, cal) {
   return pages.flatMap((p) => checkPageDates(p.rel, p.body, cal))
 }
 
+// ── The rewrite against its source ──────────────────────────────────────────
+//
+// The lint above runs before the model, so on its own it vouches for dates the
+// model is then free to change. This closes that: every date in a rewrite must
+// already be in the page it was rewritten from. The source passed the lint, so
+// a date that is in it needs no second opinion, and one that is not was
+// changed or invented.
+//
+// The two sides are read differently on purpose. A rewrite may respell a date
+// ("Wed 2026-09-09" as "Wednesday, September 9") or unfold a range ("Sept
+// 8-10"), and flagging those would cost the page its rewrite for nothing. So
+// the source is read generously and the output strictly.
+
+const MONTH_WORD =
+  "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|" +
+  "Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?"
+const DAY = "\\d{1,2}(?:st|nd|rd|th)?"
+const DAY_LIST = `${DAY}(?:\\s*(?:[-–—,/&]|and|to|or)\\s*${DAY}\\b)*`
+const YEAR = "(?:,?\\s+((?:1\\d|20)\\d\\d)\\b)?"
+const monthOf = (word) => MONTHS[word.toLowerCase().slice(0, 3)]
+
+// Every date in the text as {month, day, year|null, index}. `generous` also
+// reads day lists, en-dash and slash forms, and lowercase month names.
+function looseDates(text, generous) {
+  const found = []
+  const add = (month, day, year, index) => {
+    if (month >= 1 && month <= 12 && day >= 1 && valid(year ? +year : 2024, month, day))
+      found.push({ month, day, year: year ? +year : null, index })
+  }
+  for (const m of text.matchAll(/\b(\d{4})-(\d\d)-(\d\d)\b/g)) add(+m[2], +m[3], m[1], m.index)
+  const dash = generous ? /(?<![\d-])(\d\d)[-–](\d\d)\b(?!-)/g : /(?<![\d-])(\d\d)-(\d\d)\b(?!-)/g
+  for (const m of text.matchAll(dash)) add(+m[1], +m[2], null, m.index)
+  if (generous)
+    for (const m of text.matchAll(/\b(\d{1,2})\/(\d{1,2})\b/g)) {
+      add(+m[1], +m[2], null, m.index)
+      add(+m[2], +m[1], null, m.index)
+    }
+  const days = generous ? DAY_LIST : DAY
+  const flags = generous ? "gi" : "g"
+  for (const [re, monthAt, daysAt] of [
+    [new RegExp(`\\b(${days})(?:\\s+of)?\\s+${MONTH_WORD}${YEAR}`, flags), 2, 1],
+    [new RegExp(`\\b${MONTH_WORD}\\s+(${days})\\b(?!\\d)${YEAR}`, flags), 1, 2],
+  ])
+    for (const m of text.matchAll(re))
+      for (const d of m[daysAt].match(/\d+/g)) add(monthOf(m[monthAt]), +d, m[3], m.index)
+  return found
+}
+
+const namedDay = (text, index) =>
+  namedWeekdayBefore(text.slice(text.lastIndexOf("\n", index - 1) + 1, index), index)
+
+// Dates in `output` that `source` does not support, as human-readable problems.
+export function rewriteDateProblems(source, output, cal) {
+  const key = (d) => `${d.month}-${d.day}`
+  const years = new Map()
+  const weekdays = new Set()
+  for (const d of looseDates(source, true)) {
+    if (!years.has(key(d))) years.set(key(d), new Set())
+    years.get(key(d)).add(d.year)
+    weekdays.add(`${key(d)} ${namedDay(source, d.index)}`)
+  }
+
+  const problems = new Set()
+  for (const d of looseDates(output, false)) {
+    const label = `${d.year ? d.year + "-" : ""}${pad(d.month)}-${pad(d.day)}`
+    const known = years.get(key(d))
+    if (!known) {
+      problems.add(`date not in the source page: ${label}`)
+      continue
+    }
+    // The same day in a year the source contradicts. A source that gives no
+    // year for it leaves the question to the term.
+    const stated = [...known].filter(Boolean)
+    if (d.year && stated.length && !stated.includes(d.year)) {
+      problems.add(`date not in the source page: ${label} (the source says ${stated.join(", ")})`)
+      continue
+    }
+    // A weekday is only news if the source did not already pair it with this
+    // date; copying the page faithfully is never the rewrite's mistake.
+    const named = namedDay(output, d.index)
+    if (named == null || weekdays.has(`${key(d)} ${named}`)) continue
+    const year =
+      d.year ??
+      (stated.length === 1 ? stated[0] : null) ??
+      (cal?.termStart ? resolveYear(d.month, d.day, cal) : null)
+    if (!year) continue
+    const actual = weekdayOf(`${year}-${pad(d.month)}-${pad(d.day)}`)
+    if (actual !== named)
+      problems.add(`wrong weekday: ${label} is a ${DAYS[actual]}, not a ${DAYS[named]}`)
+  }
+  return [...problems]
+}
+
 // ── Standalone vault lint (advisory, checks every page) ─────────────────────
 
 async function walk(dir) {
