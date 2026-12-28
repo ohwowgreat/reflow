@@ -21,28 +21,26 @@ import { execFile as execFileCb } from "node:child_process"
 import { promisify } from "node:util"
 import { text, select, confirm, isCancel, cancel, log } from "@clack/prompts"
 import { parseCalendar } from "./date-check.mjs"
+import {
+  courseIndexLines,
+  coursePages,
+  courseRow,
+  fill,
+  nameProblem,
+  template,
+  today,
+} from "./course-pages.mjs"
+import { fullPathProblem } from "./paths.mjs"
+
+export { fill }
 
 const execFile = promisify(execFileCb)
-const TEMPLATES = join(import.meta.dirname, "vault-templates")
 
 const exists = (p) =>
   access(p).then(
     () => true,
     () => false,
   )
-
-const today = () => new Date().toISOString().slice(0, 10)
-
-// Every {{PLACEHOLDER}} must have a value; a leftover would ship template
-// syntax into a teacher's schema file.
-export function fill(template, values) {
-  return template
-    .replace(/\{\{([A-Z_]+)\}\}/g, (token, key) => {
-      if (!(key in values)) throw new Error(`No value for placeholder ${token}`)
-      return values[key]
-    })
-    .replace(/[ \t]+$/gm, "")
-}
 
 // "Ways of Seeing" → wos, "Biology" → biology, "AP Art History" → aah.
 // A suggestion only; the interview lets the teacher change it.
@@ -124,7 +122,7 @@ export async function scaffoldVault(root, answers, { git = true } = {}) {
 
   const a = answers
   const DATE = today()
-  const tpl = async (name) => readFile(join(TEMPLATES, name), "utf8")
+  const tpl = template
   const cal = calendarValues(a)
   const shared = {
     DATE,
@@ -159,9 +157,7 @@ export async function scaffoldVault(root, answers, { git = true } = {}) {
   }
 
   // The schema pair.
-  const coursesTable = a.courses
-    .map((c) => `| ${c.code} | ${c.name} | ${c.type} | ${c.cohort} | ${c.meets} |`)
-    .join("\n")
+  const coursesTable = a.courses.map(courseRow).join("\n")
   await write("CLAUDE.md", fill(await tpl("CLAUDE.md"), { ...shared, COURSES_TABLE: coursesTable }))
   await write("AGENTS.md", fill(await tpl("AGENTS.md"), shared))
 
@@ -172,36 +168,18 @@ export async function scaffoldVault(root, answers, { git = true } = {}) {
   )
 
   // Per course: an overview by type and a register skeleton.
-  const aCat = a.framework.find((f) => /^a/i.test(f.name))?.name
-  for (const c of a.courses) {
-    const per = {
-      ...shared,
-      COURSE_CODE: c.code,
-      COURSE_NAME: c.name,
-      COHORT: c.cohort,
-      MEETING_PATTERN: c.meets,
-      GRADED_SUMMARY: c.graded || "TBC — see the register",
-      SYLLABUS_LINE: c.syllabus ? `Follows ${c.syllabus}.` : "",
-      FRAMEWORK_TABLE: cal.FRAMEWORK_TABLE,
-      NOTICE_RULE_LINE: a.noticeRule ? `Notice rule: ${a.noticeRule}` : "",
-      CODE_MAPPING_NOTE: aCat ? ` (A for ${aCat} in the school framework)` : "",
-    }
-    const overviewTpl =
-      c.type === "seminar" ? "course-overview-seminar.md" : "course-overview-studio.md"
-    await write(join("wiki", "classes", c.code, `${c.code}.md`), fill(await tpl(overviewTpl), per))
-    await write(
-      join("wiki", "classes", c.code, "assessments", `${c.code}-s1-assessments.md`),
-      fill(await tpl("assessment-register.md"), per),
-    )
+  const school = {
+    ...shared,
+    FRAMEWORK_TABLE: cal.FRAMEWORK_TABLE,
+    noticeRule: a.noticeRule,
   }
+  const origin = { source: "onboarding interview", createdBy: "course-wiki-setup" }
+  for (const c of a.courses)
+    for (const { rel, content } of await coursePages(c, school, origin))
+      await write(join("wiki", rel), content)
 
   // The catalog and the timeline.
-  const indexLines = a.courses
-    .flatMap((c) => [
-      `- [[classes/${c.code}/${c.code}|${c.name}]] — ${c.type}, ${c.cohort}, meets ${c.meets}`,
-      `- [[classes/${c.code}/assessments/${c.code}-s1-assessments|${c.name} assessments]] — register skeleton from setup; dates TBC`,
-    ])
-    .join("\n")
+  const indexLines = a.courses.flatMap(courseIndexLines).join("\n")
   await write("wiki/index.md", fill(await tpl("index.md"), { COURSE_INDEX_LINES: indexLines }))
   await write(
     "wiki/log.md",
@@ -384,7 +362,7 @@ export async function runVaultInterview() {
       await text({
         message: `Course ${i} of ${count}: its name`,
         placeholder: "Grade 10 Biology",
-        validate: (v) => (v?.trim() ? undefined : "Required."),
+        validate: (v) => (v?.trim() ? nameProblem(v) : "Required."),
       }),
     )
     const code = await ask(
@@ -416,7 +394,7 @@ export async function runVaultInterview() {
       await text({
         message: "Cohort",
         placeholder: "Grade 10",
-        validate: (v) => (v?.trim() ? undefined : "Required. TBC is a valid answer."),
+        validate: (v) => (v?.trim() ? nameProblem(v) : "Required. TBC is a valid answer."),
       }),
     ).then((v) => v.trim())
     const meets = (
@@ -424,6 +402,7 @@ export async function runVaultInterview() {
         await text({
           message: "Meeting pattern (leave empty for TBC)",
           placeholder: "Mon P4 + Wed P1–2, two sessions a week",
+          validate: (v) => nameProblem(v),
         }),
       )
     )?.trim()
@@ -467,10 +446,7 @@ export async function askVaultLocation() {
   const value = await text({
     message: "Where should the vault live?",
     initialValue: fallback,
-    validate: (v) => {
-      if (!v?.trim()) return "Required."
-      if (!v.startsWith("/")) return "Needs to be a full path, starting with /"
-    },
+    validate: (v) => fullPathProblem(v),
   })
   if (isCancel(value)) {
     cancel("Setup cancelled. Nothing was changed.")

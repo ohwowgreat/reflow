@@ -27,7 +27,8 @@
 //   node date-check.mjs <wiki-dir> [calendar-rel]
 
 import { readdir, readFile } from "node:fs/promises"
-import { join, relative } from "node:path"
+import { join } from "node:path"
+import { isMain, toRel } from "./paths.mjs"
 
 const MONTHS = {
   jan: 1,
@@ -63,7 +64,8 @@ const DAY_NUM = {
 // Parse term_start / term_end / holidays out of the calendar page's
 // frontmatter. Returns { termStart, termEnd, holidays: [{from,to,label}] };
 // termStart/termEnd are null when missing or TBC.
-export function parseCalendar(text) {
+export function parseCalendar(raw) {
+  const text = raw.replace(/\r\n/g, "\n")
   const fm = text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ""
   const date = (key) =>
     fm.match(new RegExp(`^${key}:\\s*"?(\\d{4}-\\d\\d-\\d\\d)"?\\s*$`, "m"))?.[1] ?? null
@@ -339,7 +341,7 @@ async function walk(dir) {
   return out
 }
 
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) {
+if (isMain(import.meta.url)) {
   let wiki = process.argv[2]
   let calendarRel = process.argv[3]
   if (!wiki) {
@@ -354,7 +356,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop()
     console.log(`date check: ${calendarRel} has no term_start — window checks off`)
   let count = 0
   for (const file of await walk(wiki)) {
-    const rel = relative(wiki, file)
+    const rel = toRel(wiki, file)
     if (rel === calendarRel) continue
     const findings = checkPageDates(rel, await readFile(file, "utf8"), cal)
     for (const f of findings) console.log(f)

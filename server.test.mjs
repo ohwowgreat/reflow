@@ -1,0 +1,220 @@
+// The app's endpoints, against a real server and a real vault in a temporary
+// folder. What matters here is what the app does to a teacher's files.
+
+import { after, before, test } from "node:test"
+import assert from "node:assert/strict"
+import { createServer } from "node:http"
+import { existsSync } from "node:fs"
+import { readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { makeSite, startApp } from "./test-support.mjs"
+
+let s, app, model
+const asked = []
+const LESSON = "classes/bio/lesson-plans/bio-w01.md"
+const pageUrl = (rel) => "/api/page?rel=" + encodeURIComponent(rel)
+const onDisk = (rel) => readFile(join(s.wiki, rel), "utf8")
+
+before(async () => {
+  // Stands in for the AI provider: an OpenAI-compatible server on this machine.
+  model = createServer(async (req, res) => {
+    let raw = ""
+    for await (const c of req) raw += c
+    const { messages } = JSON.parse(raw)
+    asked.push(JSON.stringify(messages))
+    res.setHeader("content-type", "application/json")
+    const content = "# Cells\n\nYou will draw a cell."
+    res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }))
+  })
+  await new Promise((done) => model.listen(0, "127.0.0.1", done))
+  s = await makeSite({
+    config: {
+      provider: {
+        kind: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${model.address().port}/v1`,
+        model: "stand-in",
+      },
+    },
+  })
+  await s.page(LESSON, "# Cells\n\nStudents draw a cell.\n\n## Teacher notes\n\nSecret plan.\n", {
+    live: false,
+  })
+  app = await startApp(s.site, { REFRAME_API_KEY: "not-a-real-key" })
+})
+after(async () => {
+  await app?.stop()
+  model?.close()
+  if (s) await rm(s.root, { recursive: true, force: true })
+})
+
+test("saving over a page that changed on disk is refused, and loses neither text", async () => {
+  const { data: opened } = await app.get(pageUrl(LESSON))
+  const theirs = (await onDisk(LESSON)).replace("Students draw", "In pairs, students draw")
+  await writeFile(join(s.wiki, LESSON), theirs)
+
+  const mine = "# Cells\n\nMy version.\n"
+  const refused = await app.post("/api/save", { rel: LESSON, body: mine, version: opened.version })
+  assert.equal(refused.status, 409)
+  assert.match(refused.data.error, /changed on disk/)
+  assert.match(refused.data.current.body, /In pairs/)
+  assert.equal(await onDisk(LESSON), theirs)
+
+  // Having seen the other version, they may still choose their own.
+  const version = refused.data.current.version
+  assert.equal((await app.post("/api/save", { rel: LESSON, body: mine, version })).status, 200)
+  assert.match(await onDisk(LESSON), /My version/)
+  await writeFile(join(s.wiki, LESSON), theirs)
+})
+
+test("a save that does not say what it started from is refused", async () => {
+  const before = await onDisk(LESSON)
+  assert.equal((await app.post("/api/save", { rel: LESSON, body: "x" })).status, 400)
+  assert.equal(await onDisk(LESSON), before)
+})
+
+test("publishing approves the text that was on the screen, not whatever is there now", async () => {
+  const { data: opened } = await app.get(pageUrl(LESSON))
+  const original = await onDisk(LESSON)
+  await writeFile(join(s.wiki, LESSON), original.replace("a cell", "a cell nobody has read about"))
+  const ask = { rel: LESSON, version: opened.version }
+  assert.equal((await app.post("/api/approve", ask)).status, 409)
+  assert.doesNotMatch(await onDisk(LESSON), /^publish:/m)
+
+  await writeFile(join(s.wiki, LESSON), original)
+  assert.equal((await app.post("/api/approve", ask)).status, 200)
+  assert.match(await onDisk(LESSON), /^publish: public$/m)
+  // Approval does not count as a change to the text, so an edit stays saveable.
+  assert.equal((await app.post("/api/unapprove", ask)).status, 200)
+  assert.equal(await onDisk(LESSON), original)
+})
+
+test("accented text survives a long save", async () => {
+  const { data } = await app.get(pageUrl(LESSON))
+  const original = await onDisk(LESSON)
+  const body = "é中ü".repeat(200_000) + "\n"
+  const saved = await app.post("/api/save", { rel: LESSON, body, version: data.version })
+  assert.equal(saved.status, 200)
+  assert.ok((await onDisk(LESSON)).endsWith(body))
+  await writeFile(join(s.wiki, LESSON), original)
+})
+
+test("a page saved with Windows line endings is read, and written back the same way", async () => {
+  const rel = "classes/bio/lesson-plans/windows.md"
+  await writeFile(join(s.wiki, rel), "---\r\ntitle: W\r\n---\r\n# W\r\n\r\nHello.\r\n")
+  const { data } = await app.get(pageUrl(rel))
+  assert.equal(data.body, "# W\n\nHello.\n")
+  await app.post("/api/save", { rel, body: "# W\n\nBye.\n", version: data.version })
+  assert.equal(await onDisk(rel), "---\r\ntitle: W\r\n---\r\n# W\r\n\r\nBye.\r\n")
+  await rm(join(s.wiki, rel))
+})
+
+test("mistakes are answered as mistakes, not as crashes", async () => {
+  const cases = [
+    [await app.get(pageUrl("../CLAUDE.md")), 400],
+    [await app.get(pageUrl("classes/bio/no-such-page.md")), 404],
+    [await app.get("/api/material?rel=bio/none.pdf"), 404],
+    [await app.post("/api/courses", { name: "", code: "x" }), 400],
+    [await app.post("/api/courses", { name: "Art", code: "Bad Code" }), 400],
+    [await app.post("/api/courses", { name: "A | B", code: "ab" }), 400],
+    [await app.post("/api/courses", { name: "Biology", code: "bio" }), 409],
+    [await app.post("/api/courses/trash", { code: "none" }), 404],
+    [await app.upload("../..", "x.txt", "x"), 400],
+    [await app.upload("bio", ".hidden", "x"), 400],
+  ]
+  for (const [got, status] of cases) {
+    assert.equal(got.status, status, JSON.stringify(got.data))
+    assert.ok(got.data.error)
+  }
+  const garbled = await fetch(app.base + "/api/save", { method: "POST", body: "{" })
+  assert.equal(garbled.status, 400)
+})
+
+test("a file bigger than the old limit uploads whole and leaves nothing behind", async () => {
+  const data = Buffer.alloc(40 * 1024 * 1024, "recorded lesson ")
+  const got = await app.upload("bio", "../lesson é.mp4", data)
+  assert.deepEqual(got.data, { saved: "bio/lesson é.mp4", added: true })
+  const dir = join(s.vaultRoot, "raw", "bio")
+  assert.ok((await readFile(join(dir, "lesson é.mp4"))).equals(data))
+  assert.equal((await app.upload("bio", "lesson é.mp4", data)).data.added, false)
+  assert.equal((await app.upload("bio", "lesson é.mp4", "other")).status, 409)
+  assert.equal((await stat(join(dir, "lesson é.mp4"))).size, data.length)
+  assert.deepEqual(
+    (await readdir(dir)).filter((f) => f.startsWith(".upload")),
+    [],
+  )
+})
+
+test("an upload cut off halfway never appears as a file", async () => {
+  const body = new ReadableStream({
+    start(c) {
+      c.enqueue(new Uint8Array(100_000))
+      setTimeout(() => c.error(new Error("the tab was closed")), 50)
+    },
+  })
+  await assert.rejects(
+    fetch(app.base + "/api/upload?course=bio&name=half.pdf", {
+      method: "POST",
+      body,
+      duplex: "half",
+    }),
+  )
+  await new Promise((r) => setTimeout(r, 200))
+  const left = await readdir(join(s.vaultRoot, "raw", "bio"))
+  assert.deepEqual(
+    left.filter((f) => /half|upload/.test(f)),
+    [],
+  )
+})
+
+test("the student view never carries Teacher notes, and says they were there", async () => {
+  const { data } = await app.get(pageUrl(LESSON))
+  assert.match(data.plainHtml, /<h1>Cells<\/h1>/)
+  assert.doesNotMatch(data.plainHtml, /Secret/)
+  assert.equal(data.hasTeacherNotes, true)
+  assert.equal(data.built, null)
+})
+
+test("previewing the student wording publishes nothing, and the build reuses it", async () => {
+  const { data } = await app.get(pageUrl(LESSON))
+  const before = await onDisk(LESSON)
+  const ask = { rel: LESSON, version: data.version }
+  const seen = await app.post("/api/preview", ask)
+  assert.equal(seen.status, 200, JSON.stringify(seen.data))
+  assert.match(seen.data.html, /You will draw a cell/)
+  assert.deepEqual(seen.data.warnings, [])
+  assert.equal(asked.length, 1)
+  assert.doesNotMatch(asked[0], /Secret/)
+
+  assert.equal(await onDisk(LESSON), before)
+  assert.ok(!existsSync(join(s.site, "content")))
+  // The build's own cache is committed and sent to the host. This page is
+  // still private, so its wording must not be in there.
+  assert.ok(!existsSync(join(s.site, "reframe-cache.json")))
+  assert.match(await readFile(join(s.site, ".gitignore"), "utf8"), /^preview-cache\.json$/m)
+
+  await app.post("/api/approve", ask)
+  const build = await app.post("/api/build")
+  assert.match(build.data, /EXIT:0/, build.data)
+  assert.equal(asked.length, 1, "the build should not pay for the same rewrite again")
+  const { data: live } = await app.get(pageUrl(LESSON))
+  assert.match(live.built.html, /You will draw a cell/)
+  assert.equal(live.built.stale, false)
+})
+
+test("a page with a wrong date is not sent to the model", async () => {
+  const rel = "classes/bio/lesson-plans/dated.md"
+  await s.page(rel, "# Trip\n\nMeet on Mon 2026-09-16.\n", { live: false })
+  const { data } = await app.get(pageUrl(rel))
+  const before = asked.length
+  assert.equal((await app.post("/api/preview", { rel, version: data.version })).status, 400)
+  assert.equal(asked.length, before)
+  await rm(join(s.wiki, rel))
+})
+
+test("a page edited since the build says its student version is out of date", async () => {
+  const later = new Date(Date.now() + 60_000)
+  await utimes(join(s.wiki, LESSON), later, later)
+  assert.equal((await app.get("/api/status")).data.needsBuild, true)
+  const { data } = await app.get(pageUrl(LESSON))
+  assert.equal(data.built.stale, true)
+})

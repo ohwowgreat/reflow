@@ -16,6 +16,10 @@ public/
 # machine-specific and would conflict on every pull if committed.
 pilot-usage.jsonl
 
+# Student wording the app has previewed. Never committed: it can hold pages that
+# are still private. The build reads it, so a previewed page is not paid for twice.
+preview-cache.json
+
 # Secrets — SITE_PASSWORD and API keys live in the environment (Vercel / Keychain)
 # and a local .env, never in git.
 .env

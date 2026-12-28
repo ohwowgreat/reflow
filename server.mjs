@@ -3,13 +3,13 @@
 //
 // A small HTTP server that runs on the teacher's own machine and serves a
 // browser UI. The vault and the teacher's materials stay on this machine: the
-// app reads and writes them here and sends them nowhere. Two things leave, and
-// both go through the publish pipeline rather than through this file: a build
-// sends the pages the teacher approved to the configured model for the
-// student-voice rewrite, and "put it online" pushes the finished build to the
-// site host.
+// app reads and writes them here and sends them nowhere. Three things leave:
+// a build sends the pages the teacher approved to the configured model for the
+// student-voice rewrite; previewing the student wording sends that one page,
+// Teacher notes already cut, to the same model, after asking; and "put it
+// online" pushes the finished build to the site host.
 //
-// Deliberately dependency-free (node:http, no framework) and deliberately
+// Deliberately framework-free (node:http) and deliberately
 // API-shaped: the UI never touches the filesystem, it calls endpoints. That is
 // what makes the two upgrade paths cheap —
 //
@@ -21,17 +21,25 @@
 //   GET  /api/state             site, courses, every page with its checks, materials
 //   GET  /api/status            pipeline state and the one recommended next step
 //   GET  /api/activity          the last few entries of the vault's log.md
-//   GET  /api/page?rel=...      one page: frontmatter, body, teacher-notes split
+//   GET  /api/page?rel=...      one page: its text, its version, and as students
+//                               would read it, before the rewrite and as last built
 //   GET  /api/material?rel=...  download one source file from raw/
 //
 //   Write to the vault (each one is something the teacher clicked)
-//   POST /api/approve           grant `publish: public`         {rel}
-//   POST /api/unapprove         revoke it                       {rel}
-//   POST /api/save              write an edited body            {rel, body}
-//   POST /api/courses           create a course                 {name, code, cohort, type}
+//   POST /api/approve           grant `publish: public`         {rel, version}
+//   POST /api/unapprove         revoke it                       {rel, version}
+//   POST /api/save              write an edited body            {rel, body, version}
+//   POST /api/courses           create a course                 {name, code, cohort, meets, type}
 //   POST /api/courses/trash     move a course to .trash/        {code}
-//   POST /api/upload            add a file to raw/<course>/     {course, name, dataBase64}
+//   POST /api/upload?course=&name=   add a file to raw/<course>/; the body is the file
 //   POST /api/materials/trash   move a source file to .trash/   {rel}
+//
+//   Ask the model
+//   POST /api/preview           rewrite one page as a build would, without
+//                               publishing it                   {rel, version}
+//
+// `version` is what GET /api/page returned. If the page has changed on disk
+// since, the write is refused with a 409 rather than landing on top.
 //
 //   Run (output is streamed, ending in the exit marker from build-log.mjs)
 //   POST /api/build             run sync.mjs
@@ -40,27 +48,41 @@
 //
 // Nothing here deletes: removing a course or a source file moves it into the
 // vault's .trash/ folder. Creating or removing a course also rewrites the
-// `courses` list in wiki-site.config.json.
+// `courses` list in wiki-site.config.json and the vault's own records of its
+// courses (the table in CLAUDE.md, index.md and log.md).
+//
+// Statuses: 4xx is something the person can fix, with a message that says how;
+// 500 is a bug here, and is also printed in the terminal.
 
 import { createServer } from "node:http"
-import { readFile, writeFile, readdir, mkdir, stat, access, rename } from "node:fs/promises"
-import { join, relative, extname, basename, dirname, normalize as normPath } from "node:path"
+import { createReadStream, createWriteStream } from "node:fs"
+import { readFile, readdir, mkdir, stat, access, rename, rm } from "node:fs/promises"
+import { pipeline } from "node:stream/promises"
+import { join, extname, basename, resolve } from "node:path"
 import { spawn, execFileSync } from "node:child_process"
 import { CONFIG_PATH, loadConfig } from "./config.mjs"
 import { addSourceFile, createCourse, trashCourse } from "./course-workspace.mjs"
 import { isPublic, stripTeacherNotes } from "./filter.mjs"
 import { loadCalendar, checkPageDates } from "./date-check.mjs"
-import { leakProblems } from "./reframe.mjs"
+import { leakProblems, reframeAll } from "./reframe.mjs"
+import { ProviderError } from "./providers.mjs"
 import { EXIT_MARKER } from "./build-log.mjs"
+import { buildState } from "./build-state.mjs"
+import { inside, toRel, vaultRootOf } from "./paths.mjs"
 import { nextStep } from "./status.mjs"
 import { refusal } from "./request-guard.mjs"
+import { afterRewrite, beforeRewrite, titleOf } from "./student-page.mjs"
+import { previewHtml } from "./student-preview.mjs"
+import { UserError } from "./user-error.mjs"
+import { readPage, saveBody, setApproval, splitFrontmatter } from "./vault-pages.mjs"
 
 const HERE = import.meta.dirname
 const PORT = Number(process.env.PORT ?? 4600)
 const cfg = await loadConfig()
-const VAULT = cfg.vault
-const VAULT_ROOT = VAULT.replace(/\/wiki\/?$/, "")
+const VAULT = resolve(cfg.vault)
+const VAULT_ROOT = vaultRootOf(cfg.vault)
 const RAW = join(VAULT_ROOT, "raw")
+const BUILT = join(HERE, "content")
 
 const exists = (p) =>
   access(p).then(
@@ -73,9 +95,8 @@ const exists = (p) =>
 // verify it is still inside. Without this, a crafted rel could read or write
 // anywhere the teacher's account can reach.
 function safeVaultPath(rel) {
-  if (typeof rel !== "string" || !rel.endsWith(".md")) return null
-  const full = normPath(join(VAULT, rel))
-  if (!full.startsWith(VAULT + "/")) return null
+  const full = typeof rel === "string" && rel.endsWith(".md") ? inside(VAULT, rel) : null
+  if (!full) throw new UserError("That is not a page in your vault.")
   return full
 }
 
@@ -88,20 +109,19 @@ const COURSE_DIRS = new Set(cfg.courses.map((c) => c.dir.split("/").pop()).conca
 
 function safeRawPath(course, name) {
   const clean = basename(String(name ?? ""))
-  if (!clean || clean.startsWith(".")) return null
-  if (!COURSE_DIRS.has(String(course ?? ""))) return null
-  const dir = normPath(join(RAW, String(course)))
-  if (!dir.startsWith(RAW + "/")) return null
-  return { dir, full: join(dir, clean) }
+  if (!COURSE_DIRS.has(String(course ?? "")))
+    throw new UserError("Choose which course this file belongs to.")
+  const full = clean && !clean.startsWith(".") ? inside(RAW, `${course}/${clean}`) : null
+  if (!full)
+    throw new UserError("That file name cannot be used here. Rename the file and try again.")
+  return full
 }
 
-function safeRawFile(rel) {
-  if (typeof rel !== "string" || !rel || rel.split("/").some((p) => !p || p === "." || p === ".."))
-    return null
-  const course = rel.split("/")[0]
-  if (!COURSE_DIRS.has(course)) return null
-  const full = normPath(join(RAW, rel))
-  if (!full.startsWith(RAW + "/")) return null
+async function safeRawFile(rel) {
+  const parts = typeof rel === "string" ? rel.split("/") : []
+  const plain = parts.length > 1 && parts.every((p) => p && p !== "." && p !== "..")
+  const full = plain && COURSE_DIRS.has(parts[0]) ? inside(RAW, rel) : null
+  if (!full || !(await exists(full))) throw new UserError("File not found.", 404)
   return full
 }
 
@@ -115,11 +135,6 @@ async function walk(dir) {
     else out.push(full)
   }
   return out
-}
-
-const splitFrontmatter = (raw) => {
-  const m = raw.match(/^---\n([\s\S]*?)\n---\n/)
-  return { fm: m?.[1] ?? "", body: m ? raw.slice(m[0].length) : raw, fmLen: m?.[0].length ?? 0 }
 }
 
 // What kind of page this is, for grouping in the UI. Bookkeeping pages are
@@ -142,7 +157,7 @@ async function readVault() {
   const pages = []
   for (const file of await walk(VAULT)) {
     if (!file.endsWith(".md")) continue
-    const rel = relative(VAULT, file)
+    const rel = toRel(VAULT, file)
     const raw = await readFile(file, "utf8")
     const { fm, body } = splitFrontmatter(raw)
     const tn = stripTeacherNotes(body)
@@ -152,14 +167,10 @@ async function readVault() {
     // The same tripwires the publish run will apply, shown while the teacher
     // can still act on them. Finding out after the build that a page reads as
     // teacher prose is finding out too late.
-    const leakIssues = leakProblems(
-      tn.body.replace(/^---\n[\s\S]*?\n---\n/, ""),
-      cfg.leakMarkers ?? [],
-      cfg.allowPhrases ?? [],
-    )
+    const leakIssues = leakProblems(tn.body, cfg.leakMarkers ?? [], cfg.allowPhrases ?? [])
     pages.push({
       rel,
-      title: fm.match(/^title:\s*"?(.+?)"?\s*$/m)?.[1] ?? rel,
+      title: titleOf(fm) ?? rel,
       kind: classify(rel),
       course: courseOf(rel),
       approved: isPublic(fm),
@@ -179,9 +190,10 @@ async function materials() {
   for (const file of await walk(RAW)) {
     if (basename(file).startsWith(".")) continue
     const s = await stat(file)
+    const rel = toRel(RAW, file)
     out.push({
-      rel: relative(RAW, file),
-      course: relative(RAW, file).split("/")[0],
+      rel,
+      course: rel.split("/")[0],
       name: basename(file),
       size: s.size,
       ext: extname(file).slice(1).toLowerCase(),
@@ -191,33 +203,83 @@ async function materials() {
   return out.sort((a, b) => a.rel.localeCompare(b.rel))
 }
 
-// ── Frontmatter mutation: the approval step ─────────────────────────────────
-// This is the one write the app makes to the vault, and it is exactly the
-// action the safety model rests on. It sets or clears a single key and touches
-// nothing else on the page.
-async function setApproval(rel, approve) {
-  const full = safeVaultPath(rel)
-  if (!full) throw new Error("bad path")
-  const raw = await readFile(full, "utf8")
-  const { fm, body, fmLen } = splitFrontmatter(raw)
-  if (!fmLen) throw new Error("page has no frontmatter")
-  const without = fm
-    .split("\n")
-    .filter((l) => !/^publish:/.test(l))
-    .join("\n")
-  const next = approve ? `publish: public\n${without}` : without
-  await writeFile(full, `---\n${next}\n---\n${body}`)
-  return { rel, approved: approve }
+// ── One page, as students would read it ─────────────────────────────────────
+
+// The public pages, plus `rel` itself: a preview answers "if I published this".
+async function publishedWith(rel) {
+  const targets = new Set([rel.replace(/\.md$/, "")])
+  const titles = new Map()
+  for (const file of await walk(VAULT)) {
+    if (!file.endsWith(".md")) continue
+    const target = toRel(VAULT, file).replace(/\.md$/, "")
+    const { fm } = splitFrontmatter(await readFile(file, "utf8"))
+    if (isPublic(fm)) targets.add(target)
+    if (targets.has(target) && titleOf(fm)) titles.set(target, titleOf(fm))
+  }
+  return { targets, titles }
 }
 
-async function saveBody(rel, body) {
-  const full = safeVaultPath(rel)
-  if (!full) throw new Error("bad path")
-  const raw = await readFile(full, "utf8")
-  const { fm, fmLen } = splitFrontmatter(raw)
-  if (!fmLen) throw new Error("page has no frontmatter")
-  await writeFile(full, `---\n${fm}\n---\n${body.replace(/\s*$/, "\n")}`)
-  return { rel, saved: true }
+async function studentPage(rel, body) {
+  const { targets, titles } = await publishedWith(rel)
+  const page = beforeRewrite({
+    rel,
+    body,
+    publishedTargets: targets,
+    redirects: cfg.linkRedirects,
+  })
+  return { page: { rel, body: page.body, practice: page.practice }, titles, notes: page.notes }
+}
+
+// The page as the last build wrote it: the only place the student wording of a
+// published page exists. `stale` when the vault page is newer.
+async function builtPage(rel, full) {
+  const built = inside(BUILT, rel)
+  const at = built && (await stat(built).catch(() => null))
+  if (!at) return null
+  const { body } = splitFrontmatter(await readFile(built, "utf8"))
+  return { html: previewHtml(body), stale: (await stat(full)).mtimeMs > at.mtimeMs }
+}
+
+// Runs the build's own rewrite on one page, checks included. The result is
+// kept, so building the page afterwards costs nothing and publishes the same
+// words. It is kept apart from the build's cache, which is committed and sent
+// to the host: a page someone only previewed is still private.
+async function previewRewrite(rel, version) {
+  const { body, version: now } = await readPage(safeVaultPath(rel))
+  if (version !== now)
+    throw new UserError("This page changed on disk after you opened it. Open it again first.", 409)
+  const { page, titles } = await studentPage(rel, body)
+  const calendar = await loadCalendar(VAULT, cfg.calendarPage)
+  const dates =
+    rel === cfg.calendarPage ? [] : checkPageDates(rel, page.body + "\n" + page.practice, calendar)
+  // The build stops here too, before spending anything.
+  if (dates.length)
+    throw new UserError("Fix the dates on this page first. The build needs them right.")
+  const said = []
+  try {
+    if (!cfg.skipReframe.includes(rel))
+      await reframeAll([page], {
+        cachePath: join(HERE, "preview-cache.json"),
+        alsoReadFrom: join(HERE, "reframe-cache.json"),
+        usagePath: join(HERE, "pilot-usage.jsonl"),
+        prune: false,
+        provider: cfg.provider,
+        spelling: cfg.site.spelling,
+        extraMarkers: cfg.leakMarkers,
+        allowPhrases: cfg.allowPhrases,
+        calendar,
+        log: (line) => said.push(line),
+      })
+  } catch (err) {
+    if (err instanceof ProviderError) throw new UserError(err.message, 502)
+    throw err
+  }
+  return {
+    html: previewHtml(afterRewrite(page, titles)),
+    warnings: said.some((l) => l.includes("⚠"))
+      ? said.filter((l) => !/^reframe: \d+\//.test(l))
+      : [],
+  }
 }
 
 // ── Pipeline status: where things stand, and what to do next ────────────────
@@ -237,23 +299,8 @@ const gitHere = (args) => {
   }
 }
 
-async function newestMtime(dir) {
-  let t = 0
-  for (const f of await walk(dir)) {
-    if (!f.endsWith(".md")) continue
-    const st = await stat(f).catch(() => null)
-    if (st && st.mtimeMs > t) t = st.mtimeMs
-  }
-  return t
-}
-
 async function pipelineStatus() {
-  // Course creation/removal also changes the config. In particular, removal
-  // can make the newest vault mtime go backwards, so the config timestamp must
-  // participate or the app may incorrectly say the old student site is current.
-  const configT = (await stat(CONFIG_PATH).catch(() => null))?.mtimeMs ?? 0
-  const vaultT = Math.max(await newestMtime(VAULT), configT)
-  const builtT = await newestMtime(join(HERE, "content"))
+  const built = await buildState({ vault: VAULT, content: BUILT, configPath: CONFIG_PATH })
   const hasGit = gitHere(["rev-parse", "--is-inside-work-tree"]) === "true"
   const hasRemote = hasGit && Boolean(gitHere(["remote", "get-url", "origin"]))
   const dirty = hasGit && (gitHere(["status", "--porcelain"]) ?? "") !== ""
@@ -263,8 +310,7 @@ async function pipelineStatus() {
   const { pages } = await readVault()
   const review = pages.filter((p) => p.kind !== "bookkeeping")
   const s = {
-    builtAt: builtT || null,
-    needsBuild: vaultT > builtT,
+    ...built,
     hasGit,
     hasRemote,
     dirty,
@@ -287,21 +333,48 @@ const json = (res, code, data) => {
   res.end(JSON.stringify(data))
 }
 
-const readBody = (req) =>
-  new Promise((resolve, reject) => {
-    let data = ""
-    req.on("data", (c) => {
-      data += c
-      if (data.length > 25 * 1024 * 1024) reject(new Error("body too large"))
-    })
-    req.on("end", () => {
-      try {
-        resolve(data ? JSON.parse(data) : {})
-      } catch (e) {
-        reject(e)
-      }
-    })
-  })
+const MAX_JSON = 10 * 1024 * 1024
+const MAX_UPLOAD = 4 * 1024 ** 3
+
+async function readBody(req) {
+  // Joined as bytes, then decoded once: decoding piece by piece breaks any
+  // accented letter that happens to straddle two pieces.
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > MAX_JSON) throw new UserError("That is too long to save from here.", 413)
+    chunks.push(chunk)
+  }
+  try {
+    return size ? (JSON.parse(Buffer.concat(chunks).toString("utf8")) ?? {}) : {}
+  } catch {
+    throw new UserError("The app sent something this server could not read.")
+  }
+}
+
+// Straight to disk, so the size of a file is no longer the size of the memory
+// it needs. It lands under a hidden temporary name (which the file list skips)
+// and only a complete one is given its own.
+let uploads = 0
+async function receiveFile(req, course, name) {
+  const full = safeRawPath(course, name)
+  if (Number(req.headers["content-length"]) > MAX_UPLOAD)
+    throw new UserError("That file is over 4 GB. Copy it into the folder yourself instead.", 413)
+  const dir = join(RAW, course)
+  await mkdir(dir, { recursive: true })
+  const part = join(dir, `.upload-${process.pid}-${++uploads}.part`)
+  try {
+    await pipeline(req, createWriteStream(part, { flags: "wx" }))
+    const { added } = await addSourceFile(full, part)
+    return { saved: toRel(RAW, full), added }
+  } catch (err) {
+    if (err.code === "ENOSPC") throw new UserError("There is no room left on this disk.", 507)
+    throw err
+  } finally {
+    await rm(part, { force: true })
+  }
+}
 
 // Run a script and stream its output back as it happens, so a build that takes
 // a minute shows progress instead of a spinner.
@@ -371,35 +444,42 @@ const server = createServer(async (req, res) => {
     }
 
     if (path === "/api/page") {
-      const full = safeVaultPath(url.searchParams.get("rel"))
-      if (!full) return json(res, 400, { error: "bad path" })
-      const raw = await readFile(full, "utf8")
-      const { fm, body } = splitFrontmatter(raw)
-      const tn = stripTeacherNotes(body)
+      const rel = url.searchParams.get("rel")
+      const full = safeVaultPath(rel)
+      const { fm, body, version } = await readPage(full)
+      const { page, titles, notes } = await studentPage(rel, body)
+      const approved = isPublic(fm)
       return json(res, 200, {
-        rel: url.searchParams.get("rel"),
+        rel,
         frontmatter: fm,
         body,
-        studentBody: tn.body,
-        teacherNotes: tn.stripped ? body.slice(tn.body.length) : "",
-        approved: isPublic(fm),
+        version,
+        approved,
+        hasTeacherNotes: notes.stripped,
+        plainHtml: previewHtml(afterRewrite(page, titles)),
+        built: approved ? await builtPage(rel, full) : null,
+        // Pages already written for students are never rewritten.
+        rewrites: !cfg.skipReframe.includes(rel),
       })
     }
 
+    if (req.method === "POST" && path === "/api/preview") {
+      const { rel, version } = await readBody(req)
+      return json(res, 200, await previewRewrite(rel, version))
+    }
+
     if (path === "/api/material") {
-      const rel = url.searchParams.get("rel")
-      const full = safeRawFile(rel)
-      if (!full || !(await exists(full))) return json(res, 404, { error: "file not found" })
+      const full = await safeRawFile(url.searchParams.get("rel"))
       res.writeHead(200, {
         "content-type": "application/octet-stream",
         "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(basename(full))}`,
         "x-content-type-options": "nosniff",
       })
-      return res.end(await readFile(full))
+      return await pipeline(createReadStream(full), res)
     }
 
     if (req.method === "POST" && path === "/api/courses") {
-      const course = await createCourse({
+      const { course, notes } = await createCourse({
         configPath: CONFIG_PATH,
         cfg,
         vault: VAULT,
@@ -407,7 +487,7 @@ const server = createServer(async (req, res) => {
         input: await readBody(req),
       })
       COURSE_DIRS.add(basename(course.dir))
-      return json(res, 201, { course })
+      return json(res, 201, { course, notes })
     }
 
     if (req.method === "POST" && path === "/api/courses/trash") {
@@ -424,37 +504,30 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && (path === "/api/approve" || path === "/api/unapprove")) {
-      const { rel } = await readBody(req)
-      return json(res, 200, await setApproval(rel, path === "/api/approve"))
+      const { rel, version } = await readBody(req)
+      const approved = path === "/api/approve"
+      return json(res, 200, {
+        rel,
+        approved,
+        version: await setApproval(safeVaultPath(rel), approved, version),
+      })
     }
 
     if (req.method === "POST" && path === "/api/save") {
-      const { rel, body } = await readBody(req)
-      return json(res, 200, await saveBody(rel, body))
+      const { rel, body, version } = await readBody(req)
+      return json(res, 200, { rel, version: await saveBody(safeVaultPath(rel), body, version) })
     }
 
-    if (req.method === "POST" && path === "/api/upload") {
-      const { course, name, dataBase64 } = await readBody(req)
-      const p = safeRawPath(course, name)
-      if (!p) return json(res, 400, { error: "bad path" })
-      await mkdir(p.dir, { recursive: true })
-      // Never replaces a file that is already there; see addSourceFile.
-      try {
-        const { added } = await addSourceFile(
-          p.full,
-          Buffer.from(String(dataBase64 ?? ""), "base64"),
-        )
-        return json(res, 200, { saved: relative(RAW, p.full), added })
-      } catch (err) {
-        if (err.code === "EEXIST") return json(res, 409, { error: err.message })
-        throw err
-      }
-    }
+    if (req.method === "POST" && path === "/api/upload")
+      return json(
+        res,
+        200,
+        await receiveFile(req, url.searchParams.get("course"), url.searchParams.get("name")),
+      )
 
     if (req.method === "POST" && path === "/api/materials/trash") {
       const { rel } = await readBody(req)
-      const full = safeRawFile(rel)
-      if (!full || !(await exists(full))) return json(res, 404, { error: "file not found" })
+      const full = await safeRawFile(rel)
       const stamp = new Date().toISOString().replace(/[:.]/g, "-")
       const trash = join(VAULT_ROOT, ".trash", "files")
       await mkdir(trash, { recursive: true })
@@ -486,6 +559,13 @@ const server = createServer(async (req, res) => {
 
     json(res, 404, { error: "not found" })
   } catch (err) {
+    // A download that broke off halfway has already sent its headers.
+    if (res.headersSent) return res.destroy()
+    // A refused upload may still be arriving. Read and drop the rest, or the
+    // browser sees a broken connection instead of the reason.
+    if (!req.complete) req.resume()
+    if (err instanceof UserError) return json(res, err.status, { error: err.message, ...err.extra })
+    console.error(err)
     json(res, 500, { error: err.message })
   }
 })

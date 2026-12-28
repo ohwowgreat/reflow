@@ -27,20 +27,14 @@
 //      output whatever else tries to appear in it.
 
 import { readFile, writeFile, mkdir, rm, readdir } from "node:fs/promises"
-import { join, relative, dirname } from "node:path"
+import { join, dirname } from "node:path"
 import { loadConfig } from "./config.mjs"
 import { reframeAll, leakProblems, ALLOW_HINT } from "./reframe.mjs"
 import { ProviderError } from "./providers.mjs"
-import {
-  isPublic,
-  stripTeacherNotes,
-  splitPractice,
-  practiceDetails,
-  derefDropped,
-  cleanFrontmatter,
-  aliasBareLinks,
-  heroFigure,
-} from "./filter.mjs"
+import { isPublic, cleanFrontmatter, heroFigure } from "./filter.mjs"
+import { beforeRewrite, afterRewrite, titleOf } from "./student-page.mjs"
+import { splitFrontmatter } from "./vault-pages.mjs"
+import { toRel } from "./paths.mjs"
 import { loadCalendar, checkPublishedDates } from "./date-check.mjs"
 
 const cfg = await loadConfig()
@@ -69,10 +63,8 @@ async function walk(dir) {
 const files = await walk(VAULT)
 const all = []
 for (const file of files) {
-  const rel = relative(VAULT, file)
-  const raw = await readFile(file, "utf8")
-  const fmMatch = raw.match(/^---\n([\s\S]*?)\n---\n/)
-  all.push({ rel, raw, fm: fmMatch?.[1] ?? "", fmLen: fmMatch?.[0].length ?? 0 })
+  const { fm, body } = splitFrontmatter(await readFile(file, "utf8"))
+  all.push({ rel: toRel(VAULT, file), fm, raw: body })
 }
 
 const published = all.filter((f) => isPublic(f.fm))
@@ -81,17 +73,19 @@ const publishedTargets = new Set(published.map((f) => f.rel.replace(/\.md$/, "")
 const pageTitles = new Map()
 let strippedCount = 0
 const pages = []
-for (const { rel, raw, fm, fmLen } of published) {
-  let body = raw.slice(fmLen)
+for (const { rel, raw, fm } of published) {
   const frontmatter = cleanFrontmatter(fm, publishedTargets)
-  const title = fm.match(/^title:\s*"?(.+?)"?\s*$/m)?.[1]
+  const title = titleOf(fm)
   if (title) pageTitles.set(rel, title)
   const hero = fm.match(/^hero:\s*"?(\S+?)"?\s*$/m)?.[1]
   const heroAlt = fm.match(/^hero_alt:\s*"?(.+?)"?\s*$/m)?.[1]
   const heroCaption = fm.match(/^hero_caption:\s*"?(.+?)"?\s*$/m)?.[1]
 
-  const tn = stripTeacherNotes(body)
-  body = tn.body
+  const {
+    body,
+    practice,
+    notes: tn,
+  } = beforeRewrite({ rel, body: raw, publishedTargets, redirects: cfg.linkRedirects })
   if (tn.stripped) strippedCount++
   // Cut all the same, but the page should use the schema's own heading.
   if (tn.variant)
@@ -105,14 +99,6 @@ for (const { rel, raw, fm, fmLen } of published) {
     console.log(
       `teacher-notes: ${rel} has headings after ## Teacher notes — all removed (the section must be last)`,
     )
-
-  body = derefDropped(body, publishedTargets, cfg.linkRedirects)
-  body = body.replace(/\n{3,}/g, "\n\n").trimEnd() + "\n"
-
-  // After every deterministic clean, so the practice text got the same
-  // treatment (links dereferenced) as the rest of the page.
-  let practice = ""
-  if (rel.includes("lesson-plans/")) ({ body, practice } = splitPractice(body))
 
   pages.push({ rel, frontmatter, body, practice, hero, heroAlt, heroCaption, title })
 }
@@ -154,6 +140,9 @@ const reframeStats = await reframeAll(
   pages.filter((p) => !skipReframe.has(p.rel)),
   {
     cachePath: join(import.meta.dirname, "reframe-cache.json"),
+    // Wording the teacher already read in the app's preview is what publishes,
+    // and it has been paid for.
+    alsoReadFrom: join(import.meta.dirname, "preview-cache.json"),
     // Per-call token spend, appended for pilot.mjs to price. Without this the
     // "under $100 per teacher" gate cannot be answered after the fact.
     usagePath: join(import.meta.dirname, "pilot-usage.jsonl"),
@@ -199,14 +188,7 @@ for (const [rel, t] of pageTitles) studentTitles.set(rel.replace(/\.md$/, ""), t
 
 const written = new Set()
 for (const page of pages) {
-  let body = aliasBareLinks(page.body, studentTitles)
-  const depth = page.rel.split("/").length - 1
-  // After the reframe (H1 kept verbatim), before the hero so Practice stays last.
-  if (page.practice)
-    body = body.trimEnd() + "\n\n" + practiceDetails(aliasBareLinks(page.practice, studentTitles))
-  if (page.hero)
-    body = heroFigure(page.hero, page.heroAlt ?? page.title ?? "", page.heroCaption, depth) + body
-
+  const body = afterRewrite(page, studentTitles)
   const dest = join(OUT, page.rel)
   await mkdir(dirname(dest), { recursive: true })
   await writeFile(dest, page.frontmatter ? `---\n${page.frontmatter}\n---\n${body}` : body)
@@ -292,7 +274,7 @@ for (const [dir, page] of Object.entries(folderIndexes)) {
 // they would reach the site unchecked. That is a filter bypass, not just
 // clutter. Deleting anything this run did not itself write makes content/
 // exactly the filter's output, whatever else tries to appear in it.
-const strays = (await walk(OUT)).map((f) => relative(OUT, f)).filter((rel) => !written.has(rel))
+const strays = (await walk(OUT)).map((f) => toRel(OUT, f)).filter((rel) => !written.has(rel))
 for (const rel of strays) await rm(join(OUT, rel))
 if (strays.length) {
   console.log(`Removed ${strays.length} stray file(s) not produced by this sync:`)

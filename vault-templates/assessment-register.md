@@ -1,8 +1,8 @@
 ---
-title: "{{COURSE_NAME}} · Assessments"
+title: {{REGISTER_TITLE}}
 tags: [{{COURSE_CODE}}, assessments]
 sources:
-  - onboarding interview, {{DATE}}
+  - {{SOURCE}}, {{DATE}}
 related:
   - "[[classes/{{COURSE_CODE}}/{{COURSE_CODE}}]]"
   - "[[shared/academic-calendar]]"
@@ -32,5 +32,5 @@ Every graded item in {{COURSE_NAME}} for {{TERM_NAME}}, with its date, format, a
 
 - **This register is the single source of truth for assessment dates.** Lesson plans, unit plans, and prose copy dates *from* here, and the publish engine's date lint holds them to it. A date changes here first, then everywhere that carries it.
 - <Structurally teacher-only: announcement scheduling, marking windows, moderation plans, anything about individual students never gets written at all.>
-- Rows created from the onboarding interview on {{DATE}}; dates marked TBC are waiting on a schedule source in `raw/{{COURSE_CODE}}/`.
+- Rows created from the {{SOURCE}} on {{DATE}}; dates marked TBC are waiting on a schedule source in `raw/{{COURSE_CODE}}/`.
 - A `TBC` left in the table above will trip the publish tripwire, which is the intended behavior: an unfinished register should not reach students.

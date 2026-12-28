@@ -433,6 +433,84 @@
       textarea.editor:focus {
         border-color: var(--accent);
       }
+      /* A page as a student reads it: same words, plain dress. */
+      .paper {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px 18px;
+        background: var(--bg);
+        max-height: 460px;
+        overflow: auto;
+        font-size: 13px;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+      }
+      .paper > :first-child {
+        margin-top: 0;
+      }
+      .paper > :last-child {
+        margin-bottom: 0;
+      }
+      .paper :is(h1, h2, h3, h4, h5, h6) {
+        margin: 18px 0 6px;
+        font-weight: 600;
+        line-height: 1.3;
+        font-size: 13px;
+      }
+      .paper h1 {
+        font-size: 18px;
+      }
+      .paper h2 {
+        font-size: 15px;
+      }
+      .paper :is(p, ul, ol, blockquote, table, pre) {
+        margin: 0 0 10px;
+      }
+      .paper :is(ul, ol) {
+        padding-left: 20px;
+      }
+      .paper blockquote {
+        padding-left: 12px;
+        border-left: 2px solid var(--border-strong);
+        color: var(--text-secondary);
+      }
+      .paper table {
+        display: block;
+        overflow-x: auto;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      .paper :is(th, td) {
+        padding: 4px 10px;
+        border: 1px solid var(--border-strong);
+        text-align: left;
+        vertical-align: top;
+        overflow-wrap: normal;
+      }
+      .paper :is(code, pre) {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        white-space: pre-wrap;
+      }
+      .paper :is(a, .pv-link) {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .paper .pv-tag {
+        margin-right: 6px;
+        padding: 0 6px;
+        border-radius: 6px;
+        background: var(--surface-2);
+        color: var(--text-secondary);
+        font-size: 11px;
+      }
+      .paper .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
       select.sel {
         font: inherit;
         font-size: 13px;
@@ -601,7 +679,10 @@
       }
       const api = async (p, opts) => {
         const r = await fetch(p, opts)
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.statusText)
+        if (!r.ok) {
+          const data = await r.json().catch(() => ({}))
+          throw Object.assign(new Error(data.error ?? r.statusText), { status: r.status, data })
+        }
         return r.json()
       }
       const post = (p, body) =>
@@ -676,6 +757,19 @@
       const S = { data: null, status: null }
       let view = { name: "dashboard" }
       const open = new Set() // expanded page rows, by rel
+      // Unsaved edits, by rel. The list redraws whenever anything is published
+      // or saved, and an edit in progress has to survive that.
+      const drafts = new Map()
+      window.addEventListener("beforeunload", (e) => drafts.size && e.preventDefault())
+
+      // The vault keeps its own list of courses. If a page there has been
+      // rearranged past recognising, say which, and leave it to its owner.
+      const tellMissed = (notes, what) =>
+        notes?.length &&
+        alert(
+          `${what} These could not be updated, so change them by hand:\n\n` +
+            notes.map((n) => `• ${n}`).join("\n"),
+        )
 
       const reviewable = () => S.data.pages.filter((p) => p.kind !== "bookkeeping")
       const pagesOf = (dir) =>
@@ -753,6 +847,7 @@
         const name = el("input", { className: "input", placeholder: "e.g. Modern Art" })
         const code = el("input", { className: "input mono", placeholder: "modern-art" })
         const cohort = el("input", { className: "input", placeholder: "e.g. Grade 11" })
+        const meets = el("input", { className: "input", placeholder: "e.g. Mon P4, Wed P1–2" })
         const type = el("select", { className: "input" }, [
           el("option", { value: "seminar", textContent: "Seminar or classroom course" }),
           el("option", { value: "studio", textContent: "Studio or project course" }),
@@ -776,11 +871,13 @@
               name: name.value,
               code: code.value,
               cohort: cohort.value,
+              meets: meets.value,
               type: type.value,
             })
             close()
             await refresh()
             nav({ name: "course", dir: result.course.dir })
+            tellMissed(result.notes, "The course was created.")
           } catch (e) {
             create.disabled = false
             setLabel(create, "Create course")
@@ -809,7 +906,7 @@
             el("p", {
               style: "margin:2px 0 16px;font-size:12px;color:var(--text-secondary)",
               textContent:
-                "This creates private planning folders, an overview, an assessment register, and places for lessons, units, and source files.",
+                "This creates private planning folders, an overview, an assessment register, and places for lessons, units, and source files, and lists the course in your vault.",
             }),
             el("div", { style: "display:flex;flex-direction:column;gap:10px" }, [
               field("Course name", name),
@@ -819,6 +916,7 @@
                 "Used in filenames and links. Lowercase letters, numbers, and hyphens only.",
               ),
               field("Year or group (optional)", cohort),
+              field("When it meets (optional)", meets),
               field("Course style", type),
             ]),
             el("p", {
@@ -850,10 +948,13 @@
           remove.disabled = true
           setLabel(remove, "Moving…")
           try {
-            await post("/api/courses/trash", { code: course.dir.split("/").pop() })
+            const { notes } = await post("/api/courses/trash", {
+              code: course.dir.split("/").pop(),
+            })
             close()
             view = { name: "dashboard" }
             await refresh()
+            tellMissed(notes, "The course was removed.")
           } catch (e) {
             remove.disabled = false
             setLabel(remove, "Move to Trash")
@@ -1489,9 +1590,32 @@
             }))
           )
             return
+          if (
+            drafts.has(p.rel) &&
+            !p.approved &&
+            !(await confirmDialog({
+              title: "Publish without your unsaved changes?",
+              body: "You have edits on this page that are not saved. Students would get the page as it was before them.",
+              confirmLabel: "Publish anyway",
+            }))
+          )
+            return
           pub.disabled = true
           setLabel(pub, p.approved ? "Removing…" : "Publishing…")
-          await post(p.approved ? "/api/unapprove" : "/api/approve", { rel: p.rel })
+          try {
+            await post(p.approved ? "/api/unapprove" : "/api/approve", {
+              rel: p.rel,
+              version: d.version,
+            })
+          } catch (e) {
+            // Approving means approving the text on screen. If the page has
+            // changed since, show the new text and let them decide again.
+            alert(
+              e.status === 409
+                ? "This page changed on disk after you opened it, so nothing was changed. The new text is shown now; have a look and try again."
+                : e.message,
+            )
+          }
           await refresh()
         }
         const readBtn = el("button", { className: "btn ghost press", textContent: "Student view" })
@@ -1507,56 +1631,198 @@
         const body = el("div")
         box.append(body)
 
-        readBtn.onclick = () =>
-          body.replaceChildren(
-            el("p", {
-              className: "eyebrow",
-              style: "margin:0 0 6px",
-              textContent: "What students would see",
-            }),
-            el(
-              "div",
-              {
-                style:
-                  "border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:var(--bg);white-space:pre-wrap;max-height:340px;overflow:auto;font-size:12px",
-              },
-              [d.studentBody],
-            ),
-            d.teacherNotes
-              ? el("p", {
-                  style: "margin:8px 0 0;font-size:11px;color:var(--text-tertiary)",
-                  textContent:
-                    "This page has Teacher notes. They are cut before publishing and are not shown above.",
-                })
-              : null,
-          )
-        editBtn.onclick = () => {
-          const ta = el("textarea", { className: "editor", value: d.body })
+        const small = "margin:8px 0 0;font-size:11px;color:var(--text-tertiary)"
+        const label = (t) =>
+          el("p", { className: "eyebrow", style: "margin:0 0 6px", textContent: t })
+        const note = (t) => el("p", { style: small, textContent: t })
+        // Built by the server from a syntax tree with raw HTML off.
+        const paper = (html) => el("div", { className: "paper", innerHTML: html })
+
+        const showStudent = (which) => {
+          const built = which !== "plain" && d.built
+          const out = []
+          if (built) {
+            out.push(label("What students read"), paper(built.html))
+            out.push(
+              note(
+                built.stale
+                  ? "From your last build. This page has changed since, so the next build will write it again."
+                  : "From your last build, in the wording students get.",
+              ),
+            )
+          } else {
+            out.push(label(d.rewrites ? "Before the student rewrite" : "What students read"))
+            out.push(paper(d.plainHtml))
+            out.push(
+              note(
+                d.rewrites
+                  ? "This is everything on the page that students can see. Building rewrites it in a student voice, so the wording will change; the dates will not."
+                  : "This page is set to publish as written, without a rewrite.",
+              ),
+            )
+          }
+          if (d.hasTeacherNotes)
+            out.push(
+              note(
+                "This page has Teacher notes. They are cut before anything else happens and are not shown above.",
+              ),
+            )
+          const actions = []
+          if (d.rewrites && (!d.built || d.built.stale)) {
+            const ask = el("button", { className: "btn ghost press" })
+            setLabel(ask, "See the student wording")
+            ask.onclick = async () => {
+              if (
+                !(await confirmDialog({
+                  title: "Rewrite this page now?",
+                  body: "This sends the page to your AI provider, without its Teacher notes, and uses a little credit. Nothing is published. If you build the page unchanged, it uses this same wording at no extra cost.",
+                  confirmLabel: "Rewrite it",
+                }))
+              )
+                return
+              ask.disabled = true
+              setLabel(ask, "Rewriting… this can take a minute")
+              try {
+                const w = await post("/api/preview", { rel: p.rel, version: d.version })
+                body.replaceChildren(
+                  label("What students would read"),
+                  paper(w.html),
+                  note("This is a preview. Nothing has been published."),
+                )
+                if (w.warnings.length)
+                  body.prepend(
+                    el("div", { style: "margin-bottom:12px" }, [
+                      el("span", {
+                        className: "chip warn",
+                        textContent: "The build would flag this rewrite",
+                      }),
+                      ...w.warnings.map((t) =>
+                        el("p", {
+                          style: "margin:4px 0 0;font-size:12px;color:var(--text-secondary)",
+                          textContent: t.trim().replace(/^reframe: ⚠ /, ""),
+                        }),
+                      ),
+                    ]),
+                  )
+              } catch (e) {
+                ask.disabled = false
+                setLabel(ask, "See the student wording")
+                body.querySelector(".pv-error")?.remove()
+                body.append(
+                  el("p", {
+                    className: "pv-error",
+                    style: "margin:8px 0 0;font-size:12px;color:var(--status-error)",
+                    textContent: e.message,
+                  }),
+                )
+              }
+            }
+            actions.push(ask)
+          }
+          if (d.built)
+            actions.push(
+              el("button", {
+                className: "btn ghost press",
+                textContent: built ? "Show my page before the rewrite" : "Show what students read",
+                onclick: () => showStudent(built ? "plain" : "built"),
+              }),
+            )
+          if (actions.length)
+            out.push(
+              el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px" }, actions),
+            )
+          body.replaceChildren(...out)
+        }
+
+        const showEditor = () => {
+          const from = drafts.get(p.rel) ?? { text: d.body, version: d.version }
+          const ta = el("textarea", { className: "editor", value: from.text })
+          ta.setAttribute("aria-label", `Text of ${p.title}`)
+          ta.oninput = () => {
+            if (ta.value === d.body && from.version === d.version) drafts.delete(p.rel)
+            else drafts.set(p.rel, { text: ta.value, version: from.version })
+          }
+          const clash = el("div")
           const save = el("button", { className: "btn press" })
           setLabel(save, "Save changes")
-          save.onclick = async () => {
+          const send = async (version) => {
             save.disabled = true
             setLabel(save, "Saving…")
             try {
-              await post("/api/save", { rel: p.rel, body: ta.value })
-              await refresh()
+              await post("/api/save", { rel: p.rel, body: ta.value, version })
+              drafts.delete(p.rel)
+              return await refresh()
             } catch (e) {
-              save.disabled = false
-              setLabel(save, "Save changes")
-              alert(e.message)
+              if (e.status === 409) {
+                drafts.set(p.rel, { text: ta.value, version: from.version })
+                showClash(e.data.current)
+              } else alert(e.message)
             }
+            save.disabled = false
+            setLabel(save, "Save changes")
           }
+          save.onclick = () => send(from.version)
+
+          // Two versions, and only the teacher knows which sentences matter.
+          // Neither is thrown away without a click that says so.
+          const showClash = (current) => {
+            const theirs = el("textarea", {
+              className: "editor",
+              readOnly: true,
+              value: current.body,
+              style: "margin-top:6px",
+            })
+            theirs.setAttribute("aria-label", "The version on disk")
+            clash.replaceChildren(
+              el("div", { className: "card", role: "alert", style: "margin-top:12px" }, [
+                el("span", { className: "chip warn", textContent: "Not saved" }),
+                el("p", {
+                  style: "margin:6px 0 10px;font-size:12px;color:var(--text-secondary)",
+                  textContent:
+                    "This page changed on disk after you started editing, perhaps in Obsidian or by your AI. Your text is still in the box above. The version on disk is below: copy across anything you want to keep, then choose.",
+                }),
+                el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, [
+                  el("button", {
+                    className: "btn press",
+                    textContent: "Save mine over it",
+                    onclick: () => send(current.version),
+                  }),
+                  el("button", {
+                    className: "btn ghost press",
+                    textContent: "Discard mine",
+                    onclick: async () => {
+                      if (
+                        !(await confirmDialog({
+                          title: "Discard your changes?",
+                          body: "The version on disk is kept. Your edits in this box will be gone.",
+                          confirmLabel: "Discard mine",
+                          danger: true,
+                        }))
+                      )
+                        return
+                      drafts.delete(p.rel)
+                      await refresh()
+                    },
+                  }),
+                ]),
+                el("div", { style: "margin-top:12px" }, [label("On disk now"), theirs]),
+              ]),
+            )
+          }
+
           body.replaceChildren(
-            el("p", {
-              className: "eyebrow",
-              style: "margin:0 0 6px",
-              textContent: "Edit the page",
-            }),
+            label("Edit the page"),
             ta,
             el("div", { style: "display:flex;gap:8px;margin-top:8px" }, [save]),
+            clash,
           )
+          if (from.version !== d.version) showClash({ body: d.body, version: d.version })
         }
-        readBtn.onclick()
+
+        readBtn.onclick = () => showStudent()
+        editBtn.onclick = showEditor
+        if (drafts.has(p.rel)) showEditor()
+        else showStudent()
       }
 
       // ── Files ──
@@ -1806,11 +2072,13 @@
         const missed = []
         for (const f of files) {
           try {
-            const buf = new Uint8Array(await f.arrayBuffer())
-            let bin = ""
-            for (let i = 0; i < buf.length; i += 0x8000)
-              bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000))
-            await post("/api/upload", { course, name: f.name, dataBase64: btoa(bin) })
+            if (f.size > 4 * 1024 ** 3)
+              throw new Error("over 4 GB. Copy it into the folder yourself instead.")
+            await api("/api/upload?" + new URLSearchParams({ course, name: f.name }), {
+              method: "POST",
+              headers: { "content-type": "application/octet-stream" },
+              body: f,
+            })
           } catch (e) {
             missed.push(`${f.name}: ${e.message}`)
           }

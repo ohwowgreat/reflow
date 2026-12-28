@@ -8,4 +8,5 @@ vault-templates/
 # Written by sync.mjs, not by hand. They change on every build, so checking their
 # formatting would fail for everyone who has ever published.
 reframe-cache.json
+preview-cache.json
 content/

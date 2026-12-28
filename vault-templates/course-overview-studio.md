@@ -1,8 +1,8 @@
 ---
-title: {{COURSE_NAME}}
+title: {{COURSE_TITLE}}
 tags: [{{COURSE_CODE}}, course-overview]
 sources:
-  - onboarding interview, {{DATE}}
+  - {{SOURCE}}, {{DATE}}
 related:
   - "[[shared/academic-calendar]]"
   - "[[classes/{{COURSE_CODE}}/assessments/{{COURSE_CODE}}-s1-assessments]]"
@@ -40,5 +40,5 @@ The register is the single source of truth for every graded item and its date: [
 
 ## Teacher notes
 
-- Skeleton created by course-wiki-setup on {{DATE}}. Every TBC above is waiting on a real source in `raw/{{COURSE_CODE}}/`: write "What the course is" and "How it runs" once plans have been ingested, and "Semester shape" once a schedule source lands. Unit plans go in `unit-plans/`, lesson plans in `lesson-plans/`.
+- Skeleton created by {{CREATED_BY}} on {{DATE}}. Every TBC above is waiting on a real source in `raw/{{COURSE_CODE}}/`: write "What the course is" and "How it runs" once plans have been ingested, and "Semester shape" once a schedule source lands. Unit plans go in `unit-plans/`, lesson plans in `lesson-plans/`.
 - The TBCs are a publish blocker by design. Fill them before granting `publish: public`, or the tripwire will flag the page.

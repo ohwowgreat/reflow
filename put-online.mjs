@@ -11,7 +11,9 @@
 // behavior everything else here follows.
 
 import { execFileSync, spawnSync } from "node:child_process"
-import { loadConfig } from "./config.mjs"
+import { join } from "node:path"
+import { buildState } from "./build-state.mjs"
+import { CONFIG_PATH, loadConfig } from "./config.mjs"
 import { sendProblem } from "./host-visibility.mjs"
 
 const HERE = import.meta.dirname
@@ -43,15 +45,32 @@ if (!remote) {
   process.exit(1)
 }
 
-// Before the snapshot, not just before the send: a refusal should leave
-// nothing half done. An unreadable config counts as password-protected.
-const password = await loadConfig().then(
-  (cfg) => cfg.site.password,
-  () => true,
-)
+// Everything that can refuse comes before the snapshot, not just before the
+// send: a refusal should leave nothing half done.
+let cfg
+try {
+  cfg = await loadConfig()
+} catch (err) {
+  console.log("The settings file has a problem, so nothing was sent:")
+  console.log(err.message)
+  process.exit(1)
+}
+
+// Sending an old build is how a page that was taken down stays up.
+const { needsBuild } = await buildState({
+  vault: cfg.vault,
+  content: join(HERE, "content"),
+  configPath: CONFIG_PATH,
+})
+if (needsBuild) {
+  console.log("Your pages have changed since the last build, so nothing was sent.")
+  console.log("Build the site first, then put it online.")
+  process.exit(1)
+}
+
 const problem = await sendProblem({
   remote: quiet(["remote", "get-url", "--push", "origin"]) ?? remote,
-  password,
+  password: cfg.site.password,
 })
 if (problem) {
   for (const line of problem) console.log(line)

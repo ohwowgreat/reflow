@@ -247,6 +247,11 @@ async function recordUsage(path, provider, rows) {
 export async function reframeAll(pages, opts) {
   const { cachePath, provider, spelling = "US", disabled = false, log = console.log } = opts
   const cache = await loadCache(cachePath)
+  // A second cache to read from, never written: the build reads the app's
+  // previews, and a preview reads the build's rewrites. They are separate files
+  // because the build's is committed and sent to the host, and a page someone
+  // only previewed is still private.
+  const other = opts.alsoReadFrom ? await loadCache(opts.alsoReadFrom) : { pages: {} }
   const system = buildSystem(spelling)
   const hashOf = (body) =>
     createHash("sha256")
@@ -271,6 +276,9 @@ export async function reframeAll(pages, opts) {
   const held = []
   for (const page of pages) {
     const hash = hashOf(page.body)
+    const second = other.pages[page.rel]
+    if (cache.pages[page.rel]?.hash !== hash && second?.hash === hash)
+      cache.pages[page.rel] = { hash, body: second.body }
     const entry = cache.pages[page.rel]
     if (entry && datesOf(page, entry.body).length) misses.push({ page, hash })
     else if (entry && entry.hash === hash) hits.push({ page, hash, body: entry.body })
@@ -351,9 +359,11 @@ export async function reframeAll(pages, opts) {
     }
   }
 
-  // Prune entries for pages that no longer publish, and persist.
+  // Prune entries for pages that no longer publish, and persist. A preview
+  // looks at one page, so there the rest are simply not in question.
   const current = new Set(pages.map((p) => p.rel))
-  for (const rel of Object.keys(cache.pages)) if (!current.has(rel)) delete cache.pages[rel]
+  if (opts.prune !== false)
+    for (const rel of Object.keys(cache.pages)) if (!current.has(rel)) delete cache.pages[rel]
   cache.version = 1
   cache.provider = providerId(provider)
   cache.prompt_version = PROMPT_VERSION

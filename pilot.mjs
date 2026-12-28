@@ -25,6 +25,7 @@ import { join, sep } from "node:path"
 import { homedir } from "node:os"
 import { execFileSync } from "node:child_process"
 import { loadConfig } from "./config.mjs"
+import { isMain, vaultRootOf } from "./paths.mjs"
 
 const HERE = import.meta.dirname
 const exists = (p) =>
@@ -296,11 +297,11 @@ async function reframeSpend(unknown) {
 // ── Report ──────────────────────────────────────────────────────────────────
 
 // Importing this module (for tests) must not run the report.
-if (!process.argv[1] || !import.meta.url.endsWith(process.argv[1].split("/").pop())) {
+if (!isMain(import.meta.url)) {
   // imported — export only
 } else {
   const cfg = await loadConfig()
-  const vaultRoot = cfg.vault.replace(/\/wiki\/?$/, "")
+  const vaultRoot = vaultRootOf(cfg.vault)
   const which = process.argv[2] ?? "all"
 
   console.log("")

@@ -8,9 +8,8 @@
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync, existsSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { homedir } from "node:os"
 import { EXIT_MARKER, readBuildLog, verdictOf } from "./build-log.mjs"
 import { resolveKey } from "./credentials.mjs"
 import { leakProblems } from "./reframe.mjs"
@@ -151,7 +150,7 @@ test("doctor and the publish path use one credential lookup", () => {
 // ── The generated templates must not trip the engine's own tripwires ────────
 
 test("no shipped template carries teacher vocabulary above Teacher notes", async () => {
-  // The skill writes these pages into a new teacher's vault, and the course
+  // Setup and the app write these pages into a teacher's vault, and the course
   // overview and assessment register are the first two pages anyone publishes.
   // When a template ships engine or vault vocabulary in its student-visible
   // half, the very first publish produces a ⚠ that looks like a tool bug, and
@@ -159,8 +158,7 @@ test("no shipped template carries teacher vocabulary above Teacher notes", async
   //
   // Markers come from reframe.mjs rather than a copy: a second list would drift
   // from the one that actually runs, which is how this class of bug survives.
-  const dir = join(homedir(), ".claude", "skills", "course-wiki-setup", "templates")
-  if (!existsSync(dir)) return // skill not installed on this machine
+  const dir = join(import.meta.dirname, "vault-templates")
 
   const publishable = [
     "assessment-register.md",
@@ -175,7 +173,6 @@ test("no shipped template carries teacher vocabulary above Teacher notes", async
   const found = []
   for (const name of publishable) {
     const file = join(dir, name)
-    if (!existsSync(file)) continue
     const raw = readFileSync(file, "utf8")
     // Only the half a student could ever see: above Teacher notes, below the
     // frontmatter (DROP_KEYS strips every internal key before publishing).

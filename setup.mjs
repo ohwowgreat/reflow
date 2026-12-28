@@ -21,6 +21,7 @@ import {
   intro,
   outro,
   text,
+  password as secret,
   select,
   confirm,
   multiselect,
@@ -31,7 +32,8 @@ import {
   log,
 } from "@clack/prompts"
 import { parseCalendar } from "./date-check.mjs"
-import { resolveKey } from "./credentials.mjs"
+import { resolveKey, saveToDotEnv } from "./credentials.mjs"
+import { fullPathProblem } from "./paths.mjs"
 import { scaffoldVault, runVaultInterview, askVaultLocation } from "./vault-init.mjs"
 
 const HERE = import.meta.dirname
@@ -217,10 +219,7 @@ if (vault === "__other__") {
       message: "Path to the vault's wiki folder",
       placeholder: join(homedir(), "Documents", "MyCourses", "wiki"),
       initialValue: isPlaceholder ? "" : prev.vault,
-      validate: (v) => {
-        if (!v?.trim()) return "Required."
-        if (!v.startsWith("/")) return "Needs to be a full path, starting with /"
-      },
+      validate: (v) => fullPathProblem(v),
     }),
   )
 }
@@ -404,7 +403,8 @@ if (!haveKey) {
   )
   if (store) {
     const key = need(
-      await text({
+      // Shown as dots: this is typed in classrooms, on projectors and in calls.
+      await secret({
         message: `Paste the key (it is stored in ${process.platform === "darwin" ? "your Keychain" : "a local .env"}, never in this repo)`,
         validate: (v) => (v?.trim() ? undefined : "Required, or choose no."),
       }),
@@ -422,8 +422,8 @@ if (!haveKey) {
       ])
       log.success(`Stored ${keyEnv} in your Keychain.`)
     } else {
-      await writeFile(join(HERE, ".env"), `${keyEnv}=${key.trim()}\n`)
-      log.success(`Wrote .env (already gitignored).`)
+      await saveToDotEnv(join(HERE, ".env"), keyEnv, key.trim())
+      log.success(`Saved to .env (already gitignored).`)
     }
     process.env[keyEnv] = key.trim()
     haveKey = true
