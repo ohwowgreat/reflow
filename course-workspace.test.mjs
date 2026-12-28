@@ -60,7 +60,7 @@ test("a course made in the app is the course setup would have made", async () =>
     // They differ only in saying where they came from.
     const app = asBio(await read(`wiki/classes/hst/${page}`))
       .replaceAll("course form in the app", "onboarding interview")
-      .replaceAll("created by the app", "created by course-wiki-setup")
+      .replaceAll("created by the app", "created by Reflow setup")
     const setup = await read(`wiki/classes/bio/${asBio(page)}`)
     assert.equal(app, setup)
     assert.doesNotMatch(app, /^publish:/m)

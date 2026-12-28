@@ -146,8 +146,7 @@ s.stop(
 )
 
 // A missing vault is a starting point, not a dead end: the wizard can build
-// one from nothing, through the same interview the course-wiki-setup skill
-// used to run, from the templates in vault-templates/.
+// one from nothing, through a short interview, from the templates in vault-templates/.
 let scaffolded
 const createVaultAt = async (root) => {
   const answers = await runVaultInterview()

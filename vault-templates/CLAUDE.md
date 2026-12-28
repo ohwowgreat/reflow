@@ -233,4 +233,4 @@ grep -rl "2026-10-14" wiki/ --exclude-dir=.git
 ls -t raw/*/ | head
 ```
 
-*Schema installed {{DATE}} by course-wiki-setup, for {{TERM_NAME}}.*
+*Schema installed {{DATE}} by Reflow setup, for {{TERM_NAME}}.*

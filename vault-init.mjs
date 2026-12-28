@@ -173,7 +173,7 @@ export async function scaffoldVault(root, answers, { git = true } = {}) {
     FRAMEWORK_TABLE: cal.FRAMEWORK_TABLE,
     noticeRule: a.noticeRule,
   }
-  const origin = { source: "onboarding interview", createdBy: "course-wiki-setup" }
+  const origin = { source: "onboarding interview", createdBy: "Reflow setup" }
   for (const c of a.courses)
     for (const { rel, content } of await coursePages(c, school, origin))
       await write(join("wiki", rel), content)

@@ -24,7 +24,7 @@ export function slugCourse(value) {
 }
 
 async function writeConfig(path, cfg) {
-  const temp = `${path}.course-studio-${process.pid}.tmp`
+  const temp = `${path}.reflow-${process.pid}.tmp`
   await writeFile(temp, JSON.stringify(cfg, null, 2) + "\n")
   await rename(temp, path)
 }
