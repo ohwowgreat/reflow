@@ -43,18 +43,34 @@ npm run doctor # check the whole install, in plain language
 
 ## The app
 
-`npm run app` opens a browser window. It is the whole job without a text editor:
+`npm run app` starts the app and prints its address; open http://localhost:4600 in a browser. It is the whole job without a text editor. A chip in the header always says where the pipeline stands (all caught up, build needed, not online yet, or no host connected) and jumps to Publish.
 
-- **Home** — where things stand and what to do next. One recommended step (build, put it online, or all caught up), then the four stages of the pipeline with live state. Unpublished pages are reported but never nagged about; leaving a page private is a choice, not a debt.
-- **Review** — every page in the vault, with what a student would see (teacher notes already stripped). One button grants `publish: public`; the page shows any date problem that would block the build and any phrasing that would be flagged, before publishing rather than after.
-- **Materials** — drag files into `raw/<course>/`. These are never changed and never published.
-- **Publish** — runs the build, streams the log, says in one sentence whether anything reached students, and then offers **Put it online**: one click that snapshots the build and sends it to your host, with the git underneath it never surfacing. If the send fails, students keep seeing the previous version.
+- **Dashboard** — where things stand and what to do next. One recommended step (build, put it online, connect a host, or all caught up), then counts for the whole vault, a card per course showing how many of its pages are live and how many are flagged, and recent activity read from the vault's own `log.md`. Unpublished pages are reported but never nagged about; leaving a page private is a choice, not a debt.
+- **Courses** — one view per course in the sidebar, plus **Shared** for the calendar and every page that sits outside a course. Pages are grouped into overview, units, lessons, and assessments, each marked Live or Private, with a chip for any date problem that would block the build and any phrasing that would be flagged, before publishing rather than after. Opening a page gives three things:
+  - **Student view** — the page with its Teacher notes already cut. The student-voice rewrite happens at build time, so this is what survives the filter, not the final wording.
+  - **Edit** — the page body in a plain text box, Teacher notes included. Saving leaves the frontmatter alone.
+  - **Publish to students** / **Remove from site** — sets or clears `publish: public`. Nothing reaches students until the next build is put online.
+- **Creating and removing courses** — the `+` beside Courses in the sidebar asks for a name, a short code, an optional year or group, and a style (seminar or studio). It creates the planning folders, an overview and an assessment register (both born private), the `raw/<code>/` intake folders, and the course's entry in `wiki-site.config.json`. **Remove course** asks you to type the course's name, then moves its pages and source files to the vault's `.trash/` folder, where they can be recovered. Students keep seeing the current site until you build and put the change online.
+- **Files** — every planning page and source file in one list, searchable and filterable by kind and course. Drop files in to add them to `raw/<course>/`; originals are never published. Adding a file with the same name as one already there replaces it. A source file can be downloaded, or moved to `.trash/files/`.
+- **Publish** — two steps. **Build** says how many pages will go to students, warns up front if a live page has a date problem that will stop the build, streams the log, and then says in one sentence whether anything was written for students. **Put it online** is one click that snapshots the build and sends it to your host, with the git underneath it never surfacing. If the send fails, students keep seeing the previous version.
 
-The server binds to `127.0.0.1` only, so it is not reachable from the school network. It writes exactly one thing to the vault: the `publish:` key on a page the teacher clicked. Everything else it does is read-only.
+The server binds to `127.0.0.1` only, so it is not reachable from the school network. It changes the vault only in response to something you clicked:
+
+- the `publish:` key on a page you published or removed;
+- a page's body, when you save an edit;
+- a new course's folders and its two starter pages;
+- files you add under `raw/<course>/`;
+- moves into `.trash/` when you remove a course or a source file. Nothing is deleted outright.
+
+Creating or removing a course also rewrites the `courses` list in `wiki-site.config.json`. A build never writes to the vault: it writes `content/` and `reframe-cache.json` in this folder.
 
 It is deliberately API-shaped (the UI calls endpoints, never the filesystem), which is what makes the next two steps cheap: an Electron wrapper reuses this server and this UI unchanged, and a hosted version reuses the same endpoints with different storage behind them.
 
-**To put it online:** push to GitHub, import the repo into Vercel (build command and output directory are preconfigured in `vercel.json`), then `vercel env add SITE_PASSWORD`. **To publish daily by itself:** `./install-autosync.sh`.
+### Hosting (one-time setup)
+
+Until a host is connected, the app builds on this machine and says so; **Put it online** appears once there is somewhere to send the build. To connect one: push this folder to a GitHub repository of your own, import that repository into Vercel (build command and output directory are preconfigured in `vercel.json`), then `vercel env add SITE_PASSWORD`. After that, putting a build online is the one click in the Publish view. Set `site.baseUrl` to the site's address and the app links to it from the header.
+
+**To publish daily by itself** (macOS): `./install-autosync.sh`.
 
 When something is wrong, `npm run doctor` is the first thing to run. It checks Node, dependencies, settings, that the vault still exists, how many pages are marked public, that your courses still match real folders, that the calendar has term dates, whether your API key is reachable, whether the model endpoint answers, and whether the daily publish is ready — and prints the one command that fixes each problem.
 
@@ -113,7 +129,9 @@ npm test
 
 The suite is mutation-checked: deliberately loosening the allowlist, stopping the teacher-notes strip at the next heading, dropping the holiday check, or letting withheld links survive each turns it red.
 
-`app.test.mjs` covers what the app _tells_ you: that a clean build is not reported as a failure and a failed one is not reported as clean, that a truncated log counts as failure rather than success, that the API key is resolved through one lookup shared by `doctor` and the publish path, and that no shipped template ships phrasing that would trip the engine's own tripwires on a teacher's first publish. It also checks the source files for stray control bytes, which have caused three separate bugs here and are invisible in every editor.
+`app.test.mjs` covers what the app _tells_ you: that a clean build is not reported as a failure and a failed one is not reported as clean, that a truncated log counts as failure rather than success, that the recommended next step is the right one (an unbuilt change outranks everything, and unpublished pages never become a nag), that the API key is resolved through one lookup shared by `doctor` and the publish path, and that no shipped template ships phrasing that would trip the engine's own tripwires on a teacher's first publish. It also checks the source files for stray control bytes, which have caused three separate bugs here and are invisible in every editor.
+
+`course-workspace.test.mjs` covers creating and removing a course: that a course name becomes a code safe for filenames, that the starter pages carry no `publish:` key and keep Teacher notes last, and that a removed course leaves the config and lands in `.trash/` with its pages and source files.
 
 ### The deployed half
 
