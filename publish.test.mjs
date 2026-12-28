@@ -18,9 +18,12 @@ const AUTHOR = {
   GIT_COMMITTER_EMAIL: "test@example.test",
 }
 
+// The daily publish is a macOS job (launchd, Keychain) and speaks shell.
+const MAC_OR_LINUX = { skip: process.platform === "win32" && "auto-sync runs on macOS" }
+
 async function published(t, config = {}) {
   const s = await makeSite({ config })
-  t.after(() => rm(s.root, { recursive: true, force: true }))
+  t.after(() => rm(s.root, { recursive: true, force: true, maxRetries: 10 }))
   await s.page(LESSON, "# Cells\n\nYou will draw a cell.\n")
   const remote = join(s.root, "remote.git")
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote])
@@ -71,7 +74,7 @@ test("Put it online says so when the send fails, and leaves the site as it was",
   assert.match(got.out, /nothing changed online/)
 })
 
-test("auto-sync publishes a clean run", async (t) => {
+test("auto-sync publishes a clean run", MAC_OR_LINUX, async (t) => {
   const s = await published(t, { skipReframe: [LESSON] })
   const got = await run(s.site, "auto-sync.mjs", { ...AUTHOR, ANTHROPIC_API_KEY: "unused" })
   assert.equal(got.code, 0, got.out)
@@ -79,7 +82,7 @@ test("auto-sync publishes a clean run", async (t) => {
   assert.match((await run(s.site, "auto-sync.mjs", AUTHOR)).out, /nothing to publish/)
 })
 
-test("auto-sync publishes nothing when there is anything to look at", async (t) => {
+test("auto-sync publishes nothing when there is anything to look at", MAC_OR_LINUX, async (t) => {
   const s = await published(t)
   const head = s.head()
   const quiet = async (what, env = {}) => {

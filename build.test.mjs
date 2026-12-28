@@ -38,7 +38,7 @@ before(async () => {
   pub = join(s.site, "public")
   files = (await readdir(pub, { recursive: true })).map((f) => f.replaceAll("\\", "/"))
 })
-after(() => s && rm(s.root, { recursive: true, force: true }))
+after(() => s && rm(s.root, { recursive: true, force: true, maxRetries: 10 }))
 
 // Not Mermaid itself (its error messages link to its own help pages), nor the
 // themes for a comments widget that no page here loads.

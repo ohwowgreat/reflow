@@ -44,7 +44,7 @@ before(async () => {
 after(async () => {
   await app?.stop()
   model?.close()
-  if (s) await rm(s.root, { recursive: true, force: true })
+  if (s) await rm(s.root, { recursive: true, force: true, maxRetries: 10 })
 })
 
 test("saving over a page that changed on disk is refused, and loses neither text", async () => {
