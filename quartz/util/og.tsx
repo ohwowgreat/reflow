@@ -6,6 +6,7 @@ import { JSXInternal } from "preact/src/jsx"
 import { FontSpecification, getFontSpecificationName, ThemeKey } from "./theme"
 import path from "path"
 import { QUARTZ } from "./path"
+import { localWoff } from "./selfHosted"
 import { formatDate, getDate } from "../components/Date"
 import readingTime from "reading-time"
 import { i18n } from "../i18n"
@@ -88,10 +89,15 @@ export async function fetchTtf(
     // ignore errors and fetch font
   }
 
-  // Get css file from google fonts
-  const cssResponse = await fetch(
-    `https://fonts.googleapis.com/css2?family=${fontName}:wght@${weight}`,
-  )
+  // Get css file from google fonts. This is the machine building the site, not
+  // a reader. Google's file covers more alphabets than the installed package,
+  // which stands in when there is no connection.
+  let cssResponse: Response
+  try {
+    cssResponse = await fetch(`https://fonts.googleapis.com/css2?family=${fontName}:wght@${weight}`)
+  } catch {
+    return localWoff(rawFontName, weight)
+  }
   const css = await cssResponse.text()
 
   // Extract .ttf url from css file

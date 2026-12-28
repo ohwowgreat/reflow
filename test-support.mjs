@@ -18,7 +18,10 @@ export async function makeSite({ files = [], config = {} } = {}) {
   const site = join(root, "site")
   const names = (await readdir(REPO)).filter((f) => /\.mjs$/.test(f) && !/\.test\.mjs$/.test(f))
   for (const name of [...names, "ui", "vault-templates", "site-home.md", "package.json", ...files])
-    await cp(join(REPO, name), join(site, name), { recursive: true })
+    await cp(join(REPO, name), join(site, name), {
+      recursive: true,
+      filter: (from) => !from.includes(".quartz-cache"),
+    })
   // "junction" is what lets this work on Windows without administrator rights.
   await symlink(join(REPO, "node_modules"), join(site, "node_modules"), "junction")
   await writeFile(
@@ -77,9 +80,12 @@ export const cleanEnv = (extra = {}) => {
 }
 
 // Runs a script to its end: {code, out}, never throwing on a nonzero exit.
-export const run = (site, script, env = {}) =>
+export const run = (site, script, env = {}, args = []) =>
   new Promise((done) => {
-    const child = spawn(process.execPath, [join(site, script)], { cwd: site, env: cleanEnv(env) })
+    const child = spawn(process.execPath, [join(site, script), ...args], {
+      cwd: site,
+      env: cleanEnv(env),
+    })
     let out = ""
     child.stdout.on("data", (c) => (out += c))
     child.stderr.on("data", (c) => (out += c))

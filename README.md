@@ -160,6 +160,8 @@ The suite is mutation-checked: deliberately loosening the allowlist, stopping th
 
 `server.test.mjs` and `publish.test.mjs` run the real thing in a temporary folder. The first starts the app and checks what it does to a vault: a save never lands on top of a newer version, publishing approves the text that was on screen, and a preview publishes nothing. The second runs both ways of publishing against a git remote: an out-of-date build is refused, and the automatic publish sends nothing when there is anything to look at.
 
+`build.test.mjs` builds a whole site and reads it as a browser would: nothing private is anywhere in it, search index and feed included, and no page loads anything from another site.
+
 The other safety properties have a file each. `reframe.test.mjs`: a date the model changes never publishes, and respelling one is not mistaken for a change. `request-guard.test.mjs`: the local app answers itself and nobody else's web page. `host-visibility.test.mjs`: a password-protected site is never sent to a public repository, and not knowing counts as no. `middleware.test.ts`: the password gate and its limit on guesses. `providers.test.mjs`: a missing key, a rejected key or no connection stops the build with a plain explanation.
 
 ### The deployed half
@@ -201,4 +203,4 @@ When either gate cannot be measured, the report says so instead of printing a fl
 
 ## What this template deliberately does not do
 
-No analytics. No student accounts or PII anywhere in the pipeline. No auto-publishing of images (the `hero:` key is a manual, rights-checked act). No publishing of anything a human did not mark public.
+No analytics, and nothing on the student site is loaded from another company: fonts, maths and diagrams are served by the site itself, so opening a page tells no one else who opened it. (Links and videos you put on a page yourself still go where they go.) No student accounts or PII anywhere in the pipeline. No auto-publishing of images (the `hero:` key is a manual, rights-checked act). No publishing of anything a human did not mark public.

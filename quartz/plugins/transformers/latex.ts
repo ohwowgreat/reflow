@@ -56,21 +56,8 @@ export const Latex: QuartzTransformerPlugin<Partial<Options>> = (opts) => {
         }
       }
     },
-    externalResources() {
-      switch (engine) {
-        case "katex":
-          return {
-            css: [{ content: "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" }],
-            js: [
-              {
-                // fix copy behaviour: https://github.com/KaTeX/KaTeX/blob/main/contrib/copy-tex/README.md
-                src: "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/copy-tex.min.js",
-                loadTime: "afterDOMReady",
-                contentType: "external",
-              },
-            ],
-          }
-      }
-    },
+    // KaTeX's stylesheet and fonts ship with the site; see componentResources.
+    // Its copy-tex script is not loaded: it reads the MathML that KaTeX leaves
+    // beside the formula, which the "html" output above does not include.
   }
 }

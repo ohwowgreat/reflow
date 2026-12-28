@@ -24,8 +24,11 @@ const config: QuartzConfig = {
     ignorePatterns: ["private", "templates", ".obsidian", "**/* [0-9]", "**/*conflicted copy*"],
     defaultDateType: "modified",
     theme: {
-      fontOrigin: "googleFonts",
-      cdnCaching: true,
+      // Served by the site itself, from the @fontsource packages: a student
+      // opening a page should not announce it to a font company. To change a
+      // font, install its package too (npm install @fontsource/<name>).
+      fontOrigin: "local",
+      cdnCaching: false,
       typography: {
         // Fraunces is a variable display serif — warmth and real presence at
         // large sizes. Inter carries the body because course content is dense

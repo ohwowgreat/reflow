@@ -49,10 +49,9 @@ export function getFontSpecificationName(spec: FontSpecification): string {
   return spec.name
 }
 
-function formatFontSpecification(
-  type: "title" | "header" | "body" | "code",
-  spec: FontSpecification,
-) {
+type FontRole = "title" | "header" | "body" | "code"
+
+function fontDefaults(type: FontRole, spec: FontSpecification) {
   if (typeof spec === "string") {
     spec = { name: spec }
   }
@@ -61,6 +60,31 @@ function formatFontSpecification(
   const defaultIncludeItalic = type === "body"
   const weights = spec.weights ?? defaultIncludeWeights
   const italic = spec.includeItalic ?? defaultIncludeItalic
+  return { name: spec.name, weights, italic }
+}
+
+export interface FontFace {
+  name: string
+  weight: number
+  italic: boolean
+}
+
+/** Every distinct face the theme uses, the same set Google Fonts was asked for. */
+export function themeFonts({ typography }: Theme): FontFace[] {
+  const faces = new Map<string, FontFace>()
+  for (const role of ["title", "header", "body", "code"] as const) {
+    const spec = typography[role]
+    if (!spec) continue
+    const { name, weights, italic } = fontDefaults(role, spec)
+    for (const weight of weights)
+      for (const slant of italic ? [false, true] : [false])
+        faces.set(`${name} ${weight} ${slant}`, { name, weight, italic: slant })
+  }
+  return [...faces.values()]
+}
+
+function formatFontSpecification(type: FontRole, spec: FontSpecification) {
+  const { name, weights, italic } = fontDefaults(type, spec)
 
   const features: string[] = []
   if (italic) {
@@ -79,10 +103,10 @@ function formatFontSpecification(
   }
 
   if (features.length > 0) {
-    return `${spec.name}:${features.join(",")}`
+    return `${name}:${features.join(",")}`
   }
 
-  return spec.name
+  return name
 }
 
 export function googleFontHref(theme: Theme) {

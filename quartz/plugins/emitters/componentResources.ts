@@ -1,4 +1,7 @@
-import { FullSlug, joinSegments } from "../../util/path"
+import { promises as fs } from "fs"
+import path from "path"
+import { FilePath, FullSlug, joinSegments } from "../../util/path"
+import { SelfHosted, selfHostedFonts, selfHostedKatex } from "../../util/selfHosted"
 import { QuartzEmitterPlugin } from "../types"
 
 // @ts-ignore
@@ -275,8 +278,12 @@ export const ComponentResources: QuartzEmitterPlugin = () => {
       // component specific scripts and styles
       const componentResources = getComponentResources(ctx)
       let googleFontsStyleSheet = ""
+      const hosted: SelfHosted[] = []
+      if (ctx.cfg.plugins.transformers.some((t) => t.name === "Latex")) {
+        hosted.push(await selfHostedKatex())
+      }
       if (cfg.theme.fontOrigin === "local") {
-        // let the user do it themselves in css
+        hosted.push(await selfHostedFonts(cfg.theme))
       } else if (cfg.theme.fontOrigin === "googleFonts" && !cfg.theme.cdnCaching) {
         // when cdnCaching is true, we link to google fonts in Head.tsx
         const theme = ctx.cfg.configuration.theme
@@ -318,6 +325,13 @@ export const ComponentResources: QuartzEmitterPlugin = () => {
         }
       }
 
+      for (const { from, to } of hosted.flatMap((h) => h.files)) {
+        const dest = joinSegments(ctx.argv.output, to) as FilePath
+        await fs.mkdir(path.dirname(dest), { recursive: true })
+        await fs.copyFile(from, dest)
+        yield dest
+      }
+
       // important that this goes *after* component scripts
       // as the "nav" event gets triggered here and we should make sure
       // that everyone else had the chance to register a listener for it
@@ -326,6 +340,7 @@ export const ComponentResources: QuartzEmitterPlugin = () => {
       const stylesheet = joinStyles(
         ctx.cfg.configuration.theme,
         googleFontsStyleSheet,
+        ...hosted.map((h) => h.css),
         ...componentResources.css,
         styles,
       )

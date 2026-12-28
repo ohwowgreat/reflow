@@ -10,3 +10,6 @@ vault-templates/
 reframe-cache.json
 preview-cache.json
 content/
+
+# Third-party code, shipped as published.
+quartz/static/mermaid/

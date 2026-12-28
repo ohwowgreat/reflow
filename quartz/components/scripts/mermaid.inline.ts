@@ -184,17 +184,29 @@ const cssVars = [
   "--codeFont",
 ] as const
 
-let mermaidImport = undefined
+// Served by this site (quartz/static/mermaid), and only fetched by a page that
+// has a diagram. It is a classic script, so it needs a tag rather than import().
+let mermaidLoad: Promise<any> | undefined = undefined
+function loadMermaid(): Promise<any> {
+  return (mermaidLoad ||= new Promise((resolve, reject) => {
+    const siteRoot = document.querySelector<HTMLScriptElement>('script[src$="postscript.js"]')!.src
+    const script = document.createElement("script")
+    script.src = new URL("static/mermaid/mermaid.min.js", siteRoot).href
+    script.onload = () => resolve((window as any).mermaid)
+    script.onerror = () => {
+      mermaidLoad = undefined // let the next page try again
+      reject(new Error("could not load the diagram script"))
+    }
+    document.head.appendChild(script)
+  }))
+}
+
 document.addEventListener("nav", async () => {
   const center = document.querySelector(".center") as HTMLElement
   const nodes = center.querySelectorAll("code.mermaid") as NodeListOf<HTMLElement>
   if (nodes.length === 0) return
 
-  mermaidImport ||= await import(
-    // @ts-ignore
-    "https://cdnjs.cloudflare.com/ajax/libs/mermaid/11.4.0/mermaid.esm.min.mjs"
-  )
-  const mermaid = mermaidImport.default
+  const mermaid = await loadMermaid()
 
   const textMapping: WeakMap<HTMLElement, string> = new WeakMap()
   for (const node of nodes) {
