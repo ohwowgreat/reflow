@@ -79,6 +79,16 @@ export const cleanEnv = (extra = {}) => {
   return env
 }
 
+// Git as it is the day it is installed: nobody has told it their name.
+export const NO_IDENTITY = {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: join(tmpdir(), "reflow-no-such-gitconfig"),
+  // Some machines would guess one from the login name.
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "user.useConfigOnly",
+  GIT_CONFIG_VALUE_0: "true",
+}
+
 // Runs a script to its end: {code, out}, never throwing on a nonzero exit.
 export const run = (site, script, env = {}, args = []) =>
   new Promise((done) => {

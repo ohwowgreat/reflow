@@ -163,7 +163,7 @@ const createVaultAt = async (root) => {
       "Publishing: safe-by-default. No page reaches students without publish: public.",
       result.versioned
         ? "Versioned: a git repository, with the scaffold as its first commit."
-        : "Versioned: no. Install git to get reversible history.",
+        : "Versioned: no. The vault works without it; git would give you reversible history.",
       "",
       "Lesson and unit plans are not scaffolded on purpose: they come from",
       "ingesting your real materials, so they are grounded rather than invented.",

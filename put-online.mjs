@@ -14,6 +14,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { join } from "node:path"
 import { buildState } from "./build-state.mjs"
 import { CONFIG_PATH, loadConfig } from "./config.mjs"
+import { hasGitIdentity, IDENTITY_COMMANDS } from "./git-identity.mjs"
 import { sendProblem } from "./host-visibility.mjs"
 
 const HERE = import.meta.dirname
@@ -81,6 +82,13 @@ const branch = quiet(["rev-parse", "--abbrev-ref", "HEAD"]) ?? "main"
 
 // 1. Snapshot whatever the build produced.
 const dirty = quiet(["status", "--porcelain"]) ?? ""
+if (dirty && !hasGitIdentity(HERE)) {
+  console.log("Git needs a name to put on what it saves, so nothing was sent.")
+  console.log("In a terminal, run these two lines once, with your own name and email:")
+  for (const line of IDENTITY_COMMANDS) console.log(`  ${line}`)
+  console.log("Then press Put it online again.")
+  process.exit(1)
+}
 if (dirty) {
   console.log("Saving a snapshot of this build…")
   git(["add", "-A"])

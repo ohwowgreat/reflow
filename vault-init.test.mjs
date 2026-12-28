@@ -15,6 +15,7 @@ import { tmpdir } from "node:os"
 import { execFileSync } from "node:child_process"
 import { scaffoldVault, fill, suggestCode, parseHolidayEntry } from "./vault-init.mjs"
 import { parseCalendar } from "./date-check.mjs"
+import { NO_IDENTITY } from "./test-support.mjs"
 
 const exists = (p) =>
   access(p).then(
@@ -222,6 +223,20 @@ test(
     assert.equal(status, "", "the first commit left files behind")
   },
 )
+
+test("a git that has never been told a name still gets that first commit", async (t) => {
+  if (!gitAvailable) return t.skip("no git")
+  const before = { ...process.env }
+  t.after(() => {
+    for (const k of Object.keys(NO_IDENTITY)) delete process.env[k]
+    Object.assign(process.env, before)
+  })
+  Object.assign(process.env, NO_IDENTITY)
+  const { root, result } = await scaffold(answers(), { git: true })
+  assert.equal(result.versioned, true)
+  // A stand-in for this commit only: later ones are the teacher's own.
+  assert.throws(() => execFileSync("git", ["config", "user.name"], { cwd: root, stdio: "ignore" }))
+})
 
 test("fill refuses a placeholder it has no value for", () => {
   assert.throws(() => fill("Hello {{WHO}}", {}), /No value for placeholder \{\{WHO\}\}/)

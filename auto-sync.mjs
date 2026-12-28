@@ -22,6 +22,7 @@
 
 import { execFileSync, execSync } from "node:child_process"
 import { loadConfig } from "./config.mjs"
+import { hasGitIdentity, IDENTITY_COMMANDS } from "./git-identity.mjs"
 import { sendProblem } from "./host-visibility.mjs"
 
 process.chdir(import.meta.dirname)
@@ -120,6 +121,13 @@ const summary = output
   .filter((l) => /^(Published|Reframed)/.test(l))
   .join("\n")
 if (sh("git diff --cached --name-only")) {
+  if (!hasGitIdentity(import.meta.dirname)) {
+    console.log(
+      `Git needs a name to put on what it saves. Run once:\n${IDENTITY_COMMANDS.join("\n")}`,
+    )
+    notify("error", "git does not know your name yet — nothing was published; run npm run doctor")
+    process.exit(1)
+  }
   const stamp = new Date().toISOString().slice(0, 16).replace("T", " ")
   execFileSync("git", ["commit", "-q", "-m", `Auto-sync ${stamp}`, "-m", summary])
 }

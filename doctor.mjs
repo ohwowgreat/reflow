@@ -17,6 +17,7 @@ import { parseCalendar } from "./date-check.mjs"
 import { isPublic } from "./filter.mjs"
 import { remoteVisibility } from "./host-visibility.mjs"
 import { resolveKey } from "./credentials.mjs"
+import { hasGitIdentity, IDENTITY_COMMANDS } from "./git-identity.mjs"
 
 const HERE = import.meta.dirname
 const exists = (p) =>
@@ -211,6 +212,12 @@ try {
       "Automatic publishing",
       "there are unsaved changes, so the daily publish will skip",
       "That is deliberate, so a half-finished edit never goes live. Commit when ready: git add -A && git commit",
+    )
+  else if (!hasGitIdentity(HERE))
+    warn(
+      "Automatic publishing",
+      "git does not know your name yet, so it cannot save a build to send",
+      `Run once, with your own details: ${IDENTITY_COMMANDS.join(" && ")}`,
     )
   else ok("Automatic publishing", "ready (clean, on main)")
 } catch {

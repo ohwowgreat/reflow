@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 import { rm, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { execFileSync } from "node:child_process"
-import { git, makeSite, run } from "./test-support.mjs"
+import { git, makeSite, NO_IDENTITY, run } from "./test-support.mjs"
 
 const LESSON = "classes/bio/lesson-plans/bio-w01.md"
 // Filter-only builds: no model, and sync marks every page with a warning.
@@ -74,12 +74,33 @@ test("Put it online says so when the send fails, and leaves the site as it was",
   assert.match(got.out, /nothing changed online/)
 })
 
+test("Put it online explains a git that has never been told a name", async (t) => {
+  const s = await published(t)
+  await run(s.site, "sync.mjs", NO_MODEL)
+  const head = s.head()
+  const got = await run(s.site, "put-online.mjs", NO_IDENTITY)
+  assert.equal(got.code, 1)
+  assert.match(got.out, /git config --global user\.name/)
+  assert.doesNotMatch(got.out, /node:internal|Error:/)
+  assert.equal(s.head(), head)
+})
+
 test("auto-sync publishes a clean run", MAC_OR_LINUX, async (t) => {
   const s = await published(t, { skipReframe: [LESSON] })
   const got = await run(s.site, "auto-sync.mjs", { ...AUTHOR, ANTHROPIC_API_KEY: "unused" })
   assert.equal(got.code, 0, got.out)
   assert.match(s.online(`content/${LESSON}`), /You will draw a cell/)
   assert.match((await run(s.site, "auto-sync.mjs", AUTHOR)).out, /nothing to publish/)
+})
+
+test("auto-sync explains a git that has never been told a name", MAC_OR_LINUX, async (t) => {
+  const s = await published(t, { skipReframe: [LESSON] })
+  const head = s.head()
+  const got = await run(s.site, "auto-sync.mjs", { ...NO_IDENTITY, ANTHROPIC_API_KEY: "unused" })
+  assert.equal(got.code, 1)
+  assert.match(got.out, /git config --global user\.name/)
+  assert.doesNotMatch(got.out, /node:internal/)
+  assert.equal(s.head(), head)
 })
 
 test("auto-sync publishes nothing when there is anything to look at", MAC_OR_LINUX, async (t) => {

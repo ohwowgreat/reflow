@@ -162,6 +162,8 @@ The suite is mutation-checked: deliberately loosening the allowlist, stopping th
 
 `build.test.mjs` builds a whole site and reads it as a browser would: nothing private is anywhere in it, search index and feed included, and no page loads anything from another site.
 
+Every push runs all of this on Linux, macOS and Windows (`.github/workflows/ci.yml`). Everything works on all three except the daily publish, which is a macOS job.
+
 The other safety properties have a file each. `reframe.test.mjs`: a date the model changes never publishes, and respelling one is not mistaken for a change. `request-guard.test.mjs`: the local app answers itself and nobody else's web page. `host-visibility.test.mjs`: a password-protected site is never sent to a public repository, and not knowing counts as no. `middleware.test.ts`: the password gate and its limit on guesses. `providers.test.mjs`: a missing key, a rejected key or no connection stops the build with a plain explanation.
 
 ### The deployed half
