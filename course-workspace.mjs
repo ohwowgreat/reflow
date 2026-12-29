@@ -23,7 +23,7 @@ export function slugCourse(value) {
     .replace(/^-+|-+$/g, "")
 }
 
-async function writeConfig(path, cfg) {
+export async function writeConfig(path, cfg) {
   const temp = `${path}.reflow-${process.pid}.tmp`
   await writeFile(temp, JSON.stringify(cfg, null, 2) + "\n")
   await rename(temp, path)

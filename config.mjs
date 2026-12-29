@@ -13,6 +13,17 @@ export const CONFIG_PATH =
 
 const PROVIDER_KINDS = ["anthropic", "openai-compatible"]
 
+// True until someone has said where their vault is: the config this project ships
+// with names no real folder. A config that is wrong in any other way is not a
+// first run, and loadConfig says what is the matter with it.
+export async function needsSetup(path = CONFIG_PATH) {
+  try {
+    return String(JSON.parse(await readFile(path, "utf8")).vault).includes("/ABSOLUTE/PATH/")
+  } catch (err) {
+    return err.code === "ENOENT"
+  }
+}
+
 export async function loadConfig(path = CONFIG_PATH) {
   let raw
   try {

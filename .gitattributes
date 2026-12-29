@@ -1,5 +1,8 @@
 * text=auto eol=lf
 
+# Windows reads its own scripts most safely with its own line endings.
+*.bat text eol=crlf
+
 # Published binaries — never line-ending-normalised, never diffed as text.
 *.pptx binary
 *.pdf binary

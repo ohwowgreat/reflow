@@ -63,12 +63,42 @@ export function makeCaller(provider) {
   throw new ProviderError(`unknown provider kind "${provider.kind}"`, { fatal: true })
 }
 
+// Asks the provider about a key without spending anything. {ok}, {wrong: what to
+// tell the teacher}, or {unsure: why it could not be found out}.
+export async function tryKey(provider, key) {
+  if (provider.kind === "anthropic") {
+    const client = new Anthropic({ apiKey: key, maxRetries: 1, timeout: 15000 })
+    try {
+      await client.models.retrieve(provider.model)
+      return { ok: true }
+    } catch (err) {
+      if (err instanceof Anthropic.AuthenticationError)
+        return { wrong: "Claude does not recognise that key. Copy it again, all of it." }
+      if (err instanceof Anthropic.PermissionDeniedError || err instanceof Anthropic.NotFoundError)
+        return { wrong: `That key is not allowed to use ${provider.model}.` }
+      return { unsure: "Claude could not be reached to check the key." }
+    }
+  }
+  try {
+    const res = await fetch(provider.baseUrl.replace(/\/+$/, "") + "/models", {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      signal: AbortSignal.timeout(15000),
+    })
+    if (res.status === 401 || res.status === 403)
+      return { wrong: key ? "The server does not accept that key." : "That server needs a key." }
+    // Not every server has this address, so anything else proves nothing.
+    return res.ok ? { ok: true } : { unsure: "The server answered, but the key was not checked." }
+  } catch {
+    return { unsure: `${provider.baseUrl} could not be reached. Is it running?` }
+  }
+}
+
 function anthropicCaller(provider) {
   const { key } = resolveKey(provider.apiKeyEnv)
   const noCredentials = () =>
     new ProviderError(
       `No Claude API key was found (looked for ${provider.apiKeyEnv}). ` +
-        `Run \`npm run setup\` to add one, then build again.`,
+        `Add one in Settings in the app, or with \`npm run setup\`, then try again.`,
       { fatal: true },
     )
   let client
@@ -101,7 +131,7 @@ function anthropicCaller(provider) {
       if (err instanceof Anthropic.AuthenticationError)
         throw new ProviderError(
           `Claude rejected the API key in ${provider.apiKeyEnv}. ` +
-            `Run \`npm run setup\` to enter a new one, then build again.`,
+            `Enter a new one in Settings in the app, or with \`npm run setup\`, then try again.`,
           { fatal: true },
         )
       // A timeout is one slow page. Any other connection failure is all of them.

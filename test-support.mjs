@@ -73,7 +73,8 @@ export async function makeSite({ files = [], config = {} } = {}) {
 // No credentials, no overrides: a test must behave the same on a machine that
 // has a real key and one that has none.
 export const cleanEnv = (extra = {}) => {
-  const env = { ...process.env, ...extra }
+  // Never the real Keychain: a saved test key would replace the teacher's own.
+  const env = { ...process.env, REFLOW_KEYCHAIN: "off", ...extra }
   for (const k of ["ANTHROPIC_API_KEY", "REFRAME", "DATECHECK", "PUBLIC_REPO", "VAULT", "OUT"])
     if (!(k in extra)) delete env[k]
   return env

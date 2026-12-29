@@ -8,6 +8,25 @@
 // intends to publish teaches them to ignore the guidance entirely.
 
 export function nextStep(s) {
+  // Before the first build, with nothing to put on it, "build the site" sends a
+  // new teacher off to make an empty one.
+  if (s.needsBuild && !s.builtAt && s.live === 0)
+    return s.materials
+      ? {
+          id: "start",
+          title: "Have your AI read your files",
+          detail:
+            "Open a course and press Read new files, or draft a plan from what is there. Nothing is on the student site until you publish a page.",
+          button: "Open a course",
+        }
+      : {
+          id: "start",
+          title: "Add your first files",
+          detail:
+            "Open a course and drop in a syllabus, a schedule or anything else you teach from.",
+          button: "Open a course",
+        }
+
   if (s.needsBuild)
     return {
       id: "build",

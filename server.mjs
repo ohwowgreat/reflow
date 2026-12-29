@@ -3,7 +3,7 @@
 //
 // A small HTTP server that runs on the teacher's own machine and serves a
 // browser UI. The vault and the teacher's materials stay on this machine: the
-// app reads and writes them here and sends them nowhere. Seven things leave:
+// app reads and writes them here and sends them nowhere. Eight things leave:
 // a build sends the pages the teacher approved to the configured model for the
 // student-voice rewrite; previewing the student wording sends that one page,
 // Teacher notes already cut, to the same model, after asking; drafting a plan
@@ -12,8 +12,9 @@
 // thing, to be made into notes, and pictures of any pages that are scans or
 // photos, to be copied out; asking a question sends it with what files already
 // read that way, and vault pages without their Teacher notes, say about it;
-// checking a course for disagreements sends those same files and pages; and
-// "put it online" pushes the finished build to the site host.
+// checking a course for disagreements sends those same files and pages; saving a
+// key sends it to the provider it is for, to see that it works; and "put it
+// online" pushes the finished build to the site host.
 //
 // Deliberately framework-free (node:http) and deliberately
 // API-shaped: the UI never touches the filesystem, it calls endpoints. That is
@@ -65,6 +66,12 @@
 //   POST /api/check             send it, and keep what is found  {checked}
 //   POST /api/check/dismiss     "not a problem"                  {id}
 //
+//   Settings
+//   GET  /api/settings          what can be changed; never the key itself
+//   POST /api/settings/site     {title, address, spelling}
+//   POST /api/settings/dates    the calendar page  {termName, termStart, termEnd, holidays, version}
+//   POST /api/settings/key      check a key with its provider, then keep it  {key}
+//
 //   Draft a plan
 //   GET  /api/draft/options?dir=    the course's style and next free numbers
 //   POST /api/draft/check       read the chosen files here and say exactly what
@@ -85,6 +92,9 @@
 // `courses` list in wiki-site.config.json and the vault's own records of its
 // courses (the table in CLAUDE.md, index.md and log.md).
 //
+// The first time it is opened there is no vault to serve. first-run.mjs answers
+// on this port instead, until there is.
+//
 // Statuses: 4xx is something the person can fix, with a message that says how;
 // 500 is a bug here, and is also printed in the terminal.
 
@@ -95,7 +105,10 @@ import { pipeline } from "node:stream/promises"
 import { join, extname, basename, resolve } from "node:path"
 import { spawn, execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { cannotListen } from "./app-port.mjs"
 import { CONFIG_PATH, loadConfig } from "./config.mjs"
+import { firstRun } from "./first-run.mjs"
+import { appSettings } from "./settings.mjs"
 import { addSourceFile, createCourse, trashCourse } from "./course-workspace.mjs"
 import { ANSWERS_FOLDER, isPublished, isPrivateNote, stripTeacherNotes } from "./filter.mjs"
 import { answer, gather, saveAnswer, SEND } from "./ask.mjs"
@@ -134,11 +147,13 @@ import { readPage, saveBody, setApproval, splitFrontmatter } from "./vault-pages
 
 const HERE = import.meta.dirname
 const PORT = Number(process.env.PORT ?? 4600)
+await firstRun(PORT) // asks for what it needs, if nobody has been asked yet
 const cfg = await loadConfig()
 const VAULT = resolve(cfg.vault)
 const VAULT_ROOT = vaultRootOf(cfg.vault)
 const RAW = join(VAULT_ROOT, "raw")
 const BUILT = join(HERE, "content")
+const settings = appSettings({ cfg, configPath: CONFIG_PATH, vault: VAULT })
 
 const exists = (p) =>
   access(p).then(
@@ -933,6 +948,7 @@ const server = createServer(async (req, res) => {
         pages,
         materials: await materials(),
         changes: await waitingChanges(),
+        unfinished: await settings.unfinished(),
       })
     }
 
@@ -987,6 +1003,14 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "POST" && path === "/api/notes")
       return json(res, 201, await readSource(await readBody(req)))
+
+    if (path === "/api/settings") return json(res, 200, await settings.read())
+    if (req.method === "POST" && path === "/api/settings/site")
+      return json(res, 200, await settings.saveSite(await readBody(req)))
+    if (req.method === "POST" && path === "/api/settings/dates")
+      return json(res, 200, await settings.saveDates(await readBody(req)))
+    if (req.method === "POST" && path === "/api/settings/key")
+      return json(res, 200, await settings.saveKey(await readBody(req)))
 
     if (path === "/api/check" && req.method === "GET")
       return json(res, 200, await courseCheck(url.searchParams.get("dir")))
@@ -1120,31 +1144,7 @@ const server = createServer(async (req, res) => {
   }
 })
 
-// The most likely way to start this app twice is closing the window without
-// stopping the server, so the busy-port case is a normal Tuesday, not an
-// exceptional one. Node's default for it is an unhandled 'error' event and a
-// stack trace, which tells a teacher nothing they can act on.
-server.on("error", async (err) => {
-  if (err.code !== "EADDRINUSE") {
-    console.error(`\n  Could not start: ${err.message}\n`)
-    process.exit(1)
-  }
-  // Is the thing already on the port this same app? If so there is nothing
-  // wrong at all, and the answer is a link rather than an error.
-  const mine = await fetch(`http://127.0.0.1:${PORT}/api/state`)
-    .then((r) => r.ok)
-    .catch(() => false)
-  console.log("")
-  if (mine) {
-    console.log(`  Already running: http://localhost:${PORT}`)
-    console.log(`  Open that link. To restart it instead, quit the other one first.`)
-  } else {
-    console.log(`  Something else is using port ${PORT}.`)
-    console.log(`  Start on a different one:  PORT=4601 npm run app`)
-  }
-  console.log("")
-  process.exit(mine ? 0 : 1)
-})
+server.on("error", (err) => cannotListen(err, PORT))
 
 // Bound to 127.0.0.1, not 0.0.0.0: the app is for the person at this machine,
 // and must not be reachable from the school network.

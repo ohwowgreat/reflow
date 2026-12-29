@@ -194,6 +194,15 @@ test("guided next step: an unbuilt change outranks everything", async () => {
   assert.equal(nextStep(s).id, "build")
 })
 
+test("guided next step: a new vault starts with files, not with an empty site", async () => {
+  const { nextStep } = await import("./status.mjs")
+  const s = { needsBuild: true, builtAt: null, live: 0, materials: 0, waiting: 5 }
+  assert.equal(nextStep(s).title, "Add your first files")
+  assert.match(nextStep({ ...s, materials: 2 }).title, /read your files/)
+  assert.equal(nextStep({ ...s, live: 1 }).id, "build")
+  assert.equal(nextStep({ ...s, builtAt: 1 }).id, "build")
+})
+
 test("guided next step: built but not online says put it online", async () => {
   const { nextStep } = await import("./status.mjs")
   assert.equal(

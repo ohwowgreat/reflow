@@ -30,6 +30,7 @@ import {
   template,
   today,
 } from "./course-pages.mjs"
+import { holidayLines, holidayTable, isDate } from "./calendar-page.mjs"
 import { vaultIdentity } from "./git-identity.mjs"
 import { fullPathProblem } from "./paths.mjs"
 
@@ -56,9 +57,6 @@ export function suggestCode(name) {
   return code.slice(0, 12)
 }
 
-const ISO = /^\d{4}-\d\d-\d\d$/
-const isDate = (v) => ISO.test(v) && !Number.isNaN(Date.parse(v + "T00:00:00Z"))
-
 // "National Day 2026-10-01..2026-10-07" or "Sports day 2026-11-06".
 export function parseHolidayEntry(entry) {
   const m = (entry ?? "")
@@ -74,18 +72,6 @@ export function parseHolidayEntry(entry) {
 // ── Derived template values ─────────────────────────────────────────────────
 
 function calendarValues(a) {
-  const holidayLines = a.holidays
-    .map((h) => `  - ${h.from}${h.to !== h.from ? ".." + h.to : ""} ${h.label}`)
-    .join("\n")
-  const holidayTable = a.holidays.length
-    ? ["| Holiday | Dates |", "|---|---|"]
-        .concat(
-          a.holidays.map(
-            (h) => `| ${h.label} | ${h.from}${h.to !== h.from ? " .. " + h.to : ""} |`,
-          ),
-        )
-        .join("\n")
-    : "None recorded at setup. Record new ones here and in the frontmatter as the school announces them."
   const frameworkTable = a.framework.length
     ? ["| Category | Weight |", "|---|---|"]
         .concat(a.framework.map((f) => `| ${f.name} | ${f.weight} |`))
@@ -100,8 +86,8 @@ function calendarValues(a) {
     .filter(Boolean)
     .join("\n\n")
   return {
-    HOLIDAY_LINES: holidayLines,
-    HOLIDAY_TABLE: holidayTable,
+    HOLIDAY_LINES: holidayLines(a.holidays),
+    HOLIDAY_TABLE: holidayTable(a.holidays),
     BELL_SCHEDULE:
       a.bellSchedule ||
       "TBC — not recorded at setup. Add period times here when they matter to planning.",

@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Set up Reflow</title>
+    <script>
+      document.documentElement.classList.toggle(
+        "dark",
+        window.matchMedia("(prefers-color-scheme: dark)").matches,
+      )
+    </script>
+    <!-- styles -->
+    <style>
+      .setup {
+        max-width: 640px;
+        margin: 0 auto;
+        padding: 40px 20px 72px;
+      }
+      .setup h2 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .setup .card {
+        margin-top: 12px;
+      }
+      .setup .card > .help {
+        margin: 2px 0 12px;
+      }
+      .setup summary {
+        cursor: pointer;
+        font-weight: 500;
+      }
+      .choice {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        padding: 6px 0;
+        cursor: pointer;
+      }
+      .choice input {
+        margin-top: 5px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="main" class="setup"><p class="empty">Loading…</p></main>
+    <script type="module">
+      import { dateFields, makeField } from "/ui/dates.mjs"
+
+      const main = document.getElementById("main")
+      const el = (t, props = {}, kids = []) => {
+        const n = Object.assign(document.createElement(t), props)
+        for (const k of [].concat(kids)) if (k != null) n.append(k)
+        return n
+      }
+      const field = makeField(el)
+      const input = (props) => el("input", { className: "input", ...props })
+      const pick = (options) =>
+        el(
+          "select",
+          { className: "input" },
+          options.map(([value, textContent]) => el("option", { value, textContent })),
+        )
+      const card = (title, help, kids) =>
+        el("section", { className: "card" }, [
+          el("h2", { textContent: title }),
+          help ? el("p", { className: "help", textContent: help }) : null,
+          ...kids,
+        ])
+      const line = (kids) => el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, kids)
+      const stack = (kids) =>
+        el("div", { style: "display:flex;flex-direction:column;gap:10px" }, kids)
+
+      const call = async (path, options) => {
+        const res = await fetch(path, options).catch(() => {
+          throw new Error("Reflow is not running. Start it again, then reload this page.")
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error ?? res.statusText)
+        return data
+      }
+
+      function show(known) {
+        // ── Which folder ──
+        const elsewhere = input({ placeholder: "The full path of the folder" })
+        const where = [
+          ...known.found.map((f) => ({
+            value: f.wiki,
+            title: `Use ${f.folder}`,
+            help: f.classes.length ? f.classes.join(", ") : "No classes in it yet",
+          })),
+          { value: "", title: "Start fresh", help: "Reflow makes a new folder for you" },
+          { value: "typed", title: "I have a Reflow folder somewhere else" },
+        ].map((c, i) => {
+          const radio = el("input", { type: "radio", name: "where", value: c.value })
+          radio.checked = i === 0
+          radio.onchange = () => update()
+          return {
+            radio,
+            node: el("label", { className: "choice" }, [
+              radio,
+              el("span", { style: "min-width:0;word-break:break-word" }, [
+                el("span", { style: "font-weight:500", textContent: c.title }),
+                c.help
+                  ? el("span", {
+                      className: "help",
+                      style: "display:block",
+                      textContent: c.help,
+                    })
+                  : null,
+              ]),
+            ]),
+          }
+        })
+        const chosen = () => where.find((w) => w.radio.checked).radio.value
+
+        // ── School and classes ──
+        const school = input({ placeholder: "e.g. Lincoln High School" })
+        const classes = new Set()
+        const rows = stack([])
+        const addClass = () => {
+          const name = input({ placeholder: "e.g. Biology" })
+          const cohort = input({ placeholder: "e.g. Grade 10" })
+          const type = pick([
+            ["seminar", "Reading, discussion"],
+            ["studio", "Making, practice"],
+          ])
+          const row = { name, cohort, type }
+          const node = line([
+            field("Class name", name),
+            field("Year or group (optional)", cohort),
+            field("How it runs", type),
+            classes.size
+              ? el("button", {
+                  type: "button",
+                  className: "btn ghost press",
+                  style: "align-self:end",
+                  textContent: "Remove",
+                  onclick: () => {
+                    classes.delete(row)
+                    node.remove()
+                  },
+                })
+              : null,
+          ])
+          classes.add(row)
+          rows.append(node)
+          return row
+        }
+        addClass()
+
+        const dates = dateFields(el)
+
+        // ── The AI ──
+        const kind = pick([
+          ["anthropic", "Claude"],
+          ["openai-compatible", "Something else (OpenAI, your school's server, a local model)"],
+        ])
+        const baseUrl = input({ placeholder: "http://localhost:11434/v1" })
+        const model = input({ placeholder: "The model's name" })
+        const key = input({ type: "password", autocomplete: "off", placeholder: "Paste it here" })
+        const other = line([
+          field("Server address, up to /v1", baseUrl),
+          field("Model name", model),
+        ])
+        const claudeHelp = el("p", { className: "help", style: "margin:0" }, [
+          known.hasKey
+            ? "This computer already has a Claude key. Leave the box empty to keep using it."
+            : "Your school may have given you a key, or you can make one at ",
+          known.hasKey
+            ? null
+            : el("a", {
+                href: "https://platform.claude.com/settings/keys",
+                target: "_blank",
+                rel: "noreferrer",
+                style: "color:var(--accent)",
+                textContent: "platform.claude.com",
+              }),
+          known.hasKey
+            ? null
+            : ". It is paid for as you use it, separately from a Claude subscription.",
+        ])
+        kind.onchange = () => update()
+
+        // ── Everything with a sensible answer already ──
+        const title = input({ value: "My Courses" })
+        const spelling = pick([
+          ["US", "American (color, analyze)"],
+          ["UK", "British (colour, analyse)"],
+        ])
+        const lang = navigator.language || "en-US"
+        spelling.value = /^en-(?!US|PH)/i.test(lang) ? "UK" : "US"
+        const folder = input({ value: known.folder })
+        const folderField = field(
+          "Where your files are kept",
+          folder,
+          "Everything Reflow writes goes in this folder, on this computer.",
+        )
+
+        const fresh = [
+          card(
+            "Your school and classes",
+            "Name one class to start with. You can add more any time.",
+            [
+              stack([
+                field("School", school),
+                rows,
+                el("div", {}, [
+                  el("button", {
+                    type: "button",
+                    className: "btn ghost press",
+                    textContent: "Add another class",
+                    onclick: () => addClass().name.focus(),
+                  }),
+                ]),
+              ]),
+            ],
+          ),
+          card(
+            "This term (you can do this later)",
+            "Reflow checks every date against these, so students never see a wrong one. Pages with dates in them cannot go to students until the first and last day are here.",
+            [dates.node],
+          ),
+        ]
+
+        const go = el("button", { className: "btn press", textContent: "Set up Reflow" })
+        const error = el("p", {
+          role: "alert",
+          style: "margin:0;color:var(--status-error)",
+        })
+        const form = el("form", { noValidate: true }, [
+          el("h1", { className: "pg", style: "margin:0", textContent: "Set up Reflow" }),
+          el("p", {
+            className: "sub",
+            style: "margin-top:2px",
+            textContent:
+              "A few questions, once. Everything stays on this computer unless you send it.",
+          }),
+          card(known.found.length ? "You already have a folder" : "Your folder", null, [
+            ...where.map((w) => w.node),
+            elsewhere,
+          ]),
+          ...fresh,
+          card(
+            "Your AI (you can do this later)",
+            "It reads your files, drafts plans and writes the student versions. You can look around and add files without it.",
+            [
+              stack([
+                field("Which one", kind),
+                other,
+                field("Key", key),
+                claudeHelp,
+                el("p", {
+                  className: "help",
+                  style: "margin:0",
+                  textContent:
+                    "The key is checked with the AI provider, then kept on this computer. Checking it costs nothing.",
+                }),
+              ]),
+            ],
+          ),
+          el("details", { className: "card" }, [
+            el("summary", { textContent: "More options" }),
+            el("div", { style: "margin-top:10px" }, [
+              stack([
+                field("Name of your class site", title, "Students see this if you publish one."),
+                field("Spelling", spelling),
+                folderField,
+              ]),
+            ]),
+          ]),
+          el(
+            "div",
+            { style: "display:flex;gap:12px;align-items:center;margin-top:16px;flex-wrap:wrap" },
+            [go, error],
+          ),
+        ])
+
+        function update() {
+          const isNew = chosen() === ""
+          for (const c of fresh) c.hidden = !isNew
+          folderField.hidden = !isNew
+          elsewhere.hidden = chosen() !== "typed"
+          const claude = kind.value === "anthropic"
+          other.hidden = claude
+          claudeHelp.hidden = !claude
+        }
+        form.onsubmit = async (e) => {
+          e.preventDefault()
+          go.disabled = true
+          go.textContent = "Setting up…"
+          error.textContent = ""
+          const place = chosen()
+          try {
+            const done = await call("/api/setup", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                ...(place
+                  ? { existing: place === "typed" ? elsewhere.value : place }
+                  : {
+                      school: school.value,
+                      classes: [...classes].map((c) => ({
+                        name: c.name.value,
+                        cohort: c.cohort.value,
+                        type: c.type.value,
+                      })),
+                      folder: folder.value,
+                      ...dates.value(),
+                    }),
+                title: title.value,
+                spelling: spelling.value,
+                provider: { kind: kind.value, baseUrl: baseUrl.value, model: model.value },
+                key: key.value,
+              }),
+            })
+            finish(done)
+          } catch (err) {
+            error.textContent = err.message
+            go.disabled = false
+            go.textContent = "Set up Reflow"
+          }
+        }
+        main.replaceChildren(form)
+        update()
+      }
+
+      function finish(done) {
+        const open = el("button", { className: "btn press", textContent: "Open Reflow" })
+        const said = el("p", { role: "alert", style: "margin:10px 0 0" })
+        open.onclick = async () => {
+          open.disabled = true
+          open.textContent = "Opening…"
+          // The app takes over from this page, which takes it a moment.
+          for (let i = 0; i < 40; i++) {
+            const state = await fetch("/api/state")
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+            if (state && !state.settingUp) return location.replace("/")
+            await new Promise((r) => setTimeout(r, 250))
+          }
+          said.textContent =
+            "Reflow has not started. Look at the window it runs in for the reason, or close that and start it again."
+          open.disabled = false
+          open.textContent = "Open Reflow"
+        }
+        main.replaceChildren(
+          el("h1", { className: "pg", style: "margin:0", textContent: "You are set up" }),
+          el("p", {
+            className: "sub",
+            style: "margin-top:2px;word-break:break-word",
+            textContent: `Your folder is ${done.folder}. Everything in it is private until you publish it.`,
+          }),
+          ...done.notes.map((t) => el("p", { className: "help", textContent: t })),
+          card("What to do first", null, [
+            el("p", {
+              style: "margin:4px 0 14px",
+              textContent: `Open ${done.classes.length === 1 ? done.classes[0] : "a class"}, drop in a syllabus or anything else you teach from, and press Read new files.`,
+            }),
+            open,
+            said,
+          ]),
+        )
+        window.scrollTo(0, 0)
+        open.focus()
+      }
+
+      call("/api/setup")
+        .then(show)
+        .catch((err) => main.replaceChildren(el("p", { role: "alert", textContent: err.message })))
+    </script>
+  </body>
+</html>

@@ -12,7 +12,7 @@
 import { readFile, readdir, access, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { execFileSync } from "node:child_process"
-import { loadConfig, CONFIG_PATH } from "./config.mjs"
+import { loadConfig, needsSetup } from "./config.mjs"
 import { parseCalendar } from "./date-check.mjs"
 import { isPublished } from "./filter.mjs"
 import { remoteVisibility } from "./host-visibility.mjs"
@@ -70,7 +70,7 @@ try {
   bad(
     "Settings",
     first.length ? first.join("; ") : err.message,
-    (await exists(CONFIG_PATH)) ? "Run: npm run setup" : "No settings file yet. Run: npm run setup",
+    (await needsSetup()) ? "Start the app and it will ask: npm run app" : "Run: npm run setup",
   )
 }
 
@@ -132,7 +132,7 @@ if (cfg) {
         bad(
           "Calendar",
           `${cfg.calendarPage} has no term_start/term_end`,
-          "Add them to its frontmatter. Without them nothing dated can publish, which is the check that stops a wrong date reaching students.",
+          "Add them in Settings in the app. Without them nothing dated can publish, which is the check that stops a wrong date reaching students.",
         )
       }
     }
@@ -150,7 +150,7 @@ if (cfg) {
     warn(
       "AI credentials",
       `${keyEnv} not found`,
-      "The build will stop at the first new or changed page, because it cannot be rewritten for students. Run: npm run setup",
+      "The build will stop at the first new or changed page, because it cannot be rewritten for students. Add one in Settings in the app.",
     )
 
   // ── Can we actually reach the model? ──────────────────────────────────────

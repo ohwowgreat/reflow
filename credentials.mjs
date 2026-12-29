@@ -17,12 +17,16 @@ import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { chmod, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { UserError } from "./user-error.mjs"
 
 const HERE = import.meta.dirname
 const cache = new Map()
 
+// Off for tests, which must neither find a teacher's real key nor replace it.
+const hasKeychain = () => process.platform === "darwin" && process.env.REFLOW_KEYCHAIN !== "off"
+
 function fromKeychain(name) {
-  if (process.platform !== "darwin") return null
+  if (!hasKeychain()) return null
   try {
     return (
       execFileSync("security", ["find-generic-password", "-s", name, "-w"], {
@@ -79,6 +83,28 @@ export function resolveKey(name) {
 
   cache.set(name, out)
   return out
+}
+
+// Keeps a key where resolveKey will find it, from now on and after a restart.
+// Returns the place, in the same words.
+export async function saveKey(name, value, file = join(HERE, ".env")) {
+  const key = String(value ?? "").trim()
+  if (!key || /[\s"']/.test(key))
+    throw new UserError("That does not look like a key. Copy it again, on its own.")
+  let where = ".env"
+  if (hasKeychain()) {
+    const args = ["-U", "-a", process.env.USER ?? "", "-s", name, "-w", key]
+    try {
+      execFileSync("security", ["add-generic-password", ...args], { stdio: "ignore" })
+    } catch {
+      // Not passed on: the original message quotes the command, key and all.
+      throw new UserError("Your Keychain did not accept the key. Unlock it and try again.")
+    }
+    where = "your Keychain"
+  } else await saveToDotEnv(file, name, key)
+  process.env[name] = key
+  cache.set(name, { key, where })
+  return where
 }
 
 // Where there is no Keychain. Other settings in the file stay as they are, and

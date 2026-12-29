@@ -26,15 +26,23 @@ The reframe cache (`reframe-cache.json`, committed) keys on provider + model + p
 
 ## Setup
 
-```bash
-npm ci && npm run setup
-```
+1. Install [Node](https://nodejs.org), version 22 or newer.
+2. Get this project: on its GitHub page, **Code → Download ZIP**, and unzip it somewhere it can stay. (Or clone it, if you use git.)
+3. Double-click **Start Reflow** in the folder: `Start Reflow.command` on a Mac, `Start Reflow.bat` on Windows. The first time, it spends a few minutes installing what it needs. Then it opens in your browser.
 
-That is the whole local setup, and it works from an empty machine. The wizard finds your vault on disk if you have one, and **builds one from nothing if you do not**: a short interview (school, term dates, holidays, your courses), then it scaffolds the folder from `vault-templates/` — the schema (`CLAUDE.md` and `AGENTS.md`), a machine-readable academic calendar, and one overview and one assessment-register skeleton per course, all born private, with git history from the first commit. Lesson and unit plans are deliberately not scaffolded; they come from ingesting your real materials, so they are grounded rather than invented.
+   A Mac may refuse to open a downloaded file the first time. Go to **System Settings → Privacy & Security**, scroll down, and choose **Open Anyway**.
 
-With a vault in hand, the wizard reads the courses out of it, locates your calendar page and checks the term dates, asks the handful of things it cannot know, stores your API key in the Keychain (in a local `.env` on Windows and Linux), and runs the first build. Re-run it any time to change a setting rather than hand-editing JSON.
+4. Answer the questions on the page. Only your school and one class are needed. Term dates and the key for your AI can wait: the dashboard reminds you, and **Settings** is where they go.
 
-Then:
+Double-click it again any day to open Reflow. It works in the window that appears, so keep that open while you use it.
+
+If the page finds a vault you already have, it offers to use it as it is. Otherwise it **builds one from nothing** in `Documents/Courses`, from `vault-templates/`: the schema (`CLAUDE.md` and `AGENTS.md`), a machine-readable academic calendar, and one overview and one assessment-register skeleton per course, all born private, with git history from the first commit if git is installed. It never writes into a folder that has something else in it. Lesson and unit plans are deliberately not made; they come from your real materials, so they are grounded rather than invented.
+
+A key is checked with its provider before it is saved, which costs nothing. It is kept in the Keychain on a Mac, and in a local `.env` on Windows and Linux.
+
+From a terminal, `npm ci && npm run app` does the same. `npm run setup` is a longer version that asks for everything, such as grading categories, meeting times, a different Claude model, or no site password. Run it any time to change one of those.
+
+Other commands:
 
 ```bash
 npm run app    # the app, at http://localhost:4600
@@ -44,9 +52,9 @@ npm run doctor # check the whole install, in plain language
 
 ## The app
 
-`npm run app` starts the app and prints its address; open http://localhost:4600 in a browser. It is the whole job without a text editor. A chip in the header always says where the pipeline stands (all caught up, build needed, not online yet, or no host connected) and jumps to Publish.
+**Start Reflow** opens the app; `npm run app` starts it from a terminal and prints its address, http://localhost:4600. It is the whole job without a text editor. A chip in the header always says where the pipeline stands (nothing published yet, build needed, not online yet, no host connected, or all caught up) and jumps to Publish.
 
-- **Dashboard** — where things stand and what to do next. One recommended step (build, put it online, connect a host, or all caught up), then counts for the whole vault, a card per course showing how many of its pages are live and how many are flagged, and recent activity read from the vault's own `log.md`. Unpublished pages are reported but never nagged about; leaving a page private is a choice, not a debt.
+- **Dashboard** — where things stand and what to do next. One recommended step (add files, build, put it online, connect a host, or all caught up), then counts for the whole vault, a card per course showing how many of its pages are live and how many are flagged, and recent activity read from the vault's own `log.md`. Unpublished pages are reported but never nagged about; leaving a page private is a choice, not a debt.
 - **Courses** — one view per course in the sidebar, plus **Shared** for the calendar and every page that sits outside a course. Pages are grouped into overview, units, lessons, and assessments, each marked Live or Private, with a chip for any date problem that would block the build and any phrasing that would be flagged, before publishing rather than after. Opening a page gives three things:
   - **Student view** — the page as formatted text, with its Teacher notes already cut. For a page in your last build, this is the wording students actually get. For any other, it is the page before the rewrite, and **See the student wording** runs the rewrite on that one page so you can read it before deciding. That sends the page to your AI provider (without its Teacher notes) and uses a little credit, so it asks first. Nothing is published, and building the page unchanged reuses the same wording for free.
   - **Edit** — the page body in a plain text box, Teacher notes included. Saving leaves the frontmatter alone. If the page changed on disk while you were editing (in Obsidian, or by your AI), nothing is overwritten: the app shows both versions and you choose.
@@ -82,6 +90,7 @@ npm run doctor # check the whole install, in plain language
 - **Creating and removing courses** — the `+` beside Courses in the sidebar asks for a name, a short code, an optional year or group and meeting times, and a style (seminar or studio). It makes the same course setup would: the planning folders, an overview and an assessment register (both born private), the `raw/<code>/` intake folders, the course's entry in `wiki-site.config.json`, and its lines in the vault's own records (the course table in `CLAUDE.md`, `index.md` and `log.md`). If you have rearranged one of those pages so the app cannot find its place, it leaves the page alone and tells you. **Remove course** asks you to type the course's name, then moves its pages and source files to the vault's `.trash/` folder, where they can be recovered. Students keep seeing the current site until you build and put the change online.
 - **Files** — every planning page and source file in one list, searchable and filterable by kind and course. Drop files in to add them to `raw/<course>/`; originals are never published. Adding never replaces: a different file under a name that is already taken is refused, with a message saying to move the existing one to Trash or rename the new one. Files can be up to 4 GB. A source file can be downloaded, or moved to `.trash/files/`.
 - **Publish** — two steps. **Build** says how many pages will go to students, warns up front if a live page has a date problem that will stop the build, streams the log, and then says in one sentence whether anything was written for students. **Put it online** is one click that snapshots the build and sends it to your host, with the git underneath it never surfacing. It refuses if your pages have changed since the build, so a page you have taken down cannot go back out with an old one. If the send fails, students keep seeing the previous version.
+- **Settings** — the term's dates and holidays, the key for your AI, and the name, address and spelling of your class site. Saving the dates changes your calendar page in both places it keeps them: the frontmatter the date check reads, and the tables below. If you have rearranged that page, it says which part to edit yourself.
 
 The server binds to `127.0.0.1` only, so it is not reachable from the school network, and it refuses requests that come from any other web page open in your browser. It changes the vault only in response to something you clicked:
 
@@ -91,10 +100,11 @@ The server binds to `127.0.0.1` only, so it is not reachable from the school net
 - the lines a suggestion showed you, when you accept it, with a line in `log.md` and a commit of both;
 - a plan you drafted, when you save it, with its lines in `index.md` and `log.md` and a commit of those files;
 - a new course's folders and its two starter pages, and the lines about a course in `CLAUDE.md`, `index.md` and `log.md` when you create or remove one;
+- your calendar page's dates, when you save them in Settings, with a line in `log.md`;
 - files you add under `raw/<course>/`;
 - moves into `.trash/` when you remove a course or a source file. Nothing is deleted outright.
 
-Creating or removing a course also rewrites the `courses` list in `wiki-site.config.json`. A build never writes to the vault: it writes `content/` and `reframe-cache.json` in this folder. Previews are kept in `preview-cache.json`, which is never committed, because a page you only previewed is still private. Suggestions waiting for an answer are kept the same way, in `pending-changes.json`.
+Creating or removing a course also rewrites the `courses` list in `wiki-site.config.json`, and Settings the `site` part. A build never writes to the vault: it writes `content/` and `reframe-cache.json` in this folder. Previews are kept in `preview-cache.json`, which is never committed, because a page you only previewed is still private. Suggestions waiting for an answer are kept the same way, in `pending-changes.json`.
 
 It is deliberately API-shaped (the UI calls endpoints, never the filesystem), which is what makes the next two steps cheap: an Electron wrapper reuses this server and this UI unchanged, and a hosted version reuses the same endpoints with different storage behind them.
 
@@ -102,7 +112,7 @@ It is deliberately API-shaped (the UI calls endpoints, never the filesystem), wh
 
 **The repository must be private.** Every published page is committed to it, so a public one hands out the whole site without the password. A fresh copy of this project still points at the project's own public repository, so the app refuses to send anything until you connect one of your own:
 
-1. Create an empty **private** repository on GitHub.
+1. Create an empty **private** repository on GitHub. If you downloaded Reflow as a ZIP, also run `git init -b main && git add -A && git commit -m "My site"` in its folder: publishing needs git.
 2. Point this folder at it, then send it once:
 
    ```bash
@@ -122,7 +132,7 @@ It is deliberately API-shaped (the UI calls endpoints, never the filesystem), wh
    vercel env add SITE_PASSWORD
    ```
 
-After that, putting a build online is the one click in the Publish view. Set `site.baseUrl` to the site's address and the app links to it from the header.
+After that, putting a build online is the one click in the Publish view. Put the site's address in Settings and the app links to it from the header.
 
 **Choose a long password.** Three or four random words are easy to read off a whiteboard and hopeless to guess. The limit on wrong guesses is counted in memory by each running copy of the gate, so it slows a determined guesser rather than stopping one. For a count kept by the host itself, add a rate limit rule in Vercel under your project's Firewall: path equals `/login`, method equals `POST`, 100 requests per 10 minutes by IP address. Everyone at school usually shares one address, so set it above the number of students who might sign in at once.
 
@@ -133,7 +143,7 @@ When something is wrong, `npm run doctor` is the first thing to run. It checks N
 <details>
 <summary>Setting it up by hand instead</summary>
 
-`wiki-site.config.json` is a plain file; the wizard just writes it for you.
+`wiki-site.config.json` is a plain file; setup just writes it for you.
 
 - `site.title`, `site.baseUrl`, `site.password` (gate on/off), `site.spelling` (`"US"` or `"UK"`)
 - `vault`: absolute path to your vault's `wiki/` directory
