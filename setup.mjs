@@ -167,8 +167,8 @@ const createVaultAt = async (root) => {
       "",
       "Lesson and unit plans are not scaffolded on purpose: they come from",
       "ingesting your real materials, so they are grounded rather than invented.",
-      "Drop syllabi, schedules, and old plans into raw/<course>/ and ask your",
-      "AI to ingest them. It will read CLAUDE.md and follow the house rules.",
+      "Start the app (npm run app), open a course, add your syllabus and",
+      "schedule, and press Read new files.",
     ].join("\n"),
     "Your course vault",
   )

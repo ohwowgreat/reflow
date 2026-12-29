@@ -51,9 +51,15 @@ npm run doctor # check the whole install, in plain language
   - **Student view** — the page as formatted text, with its Teacher notes already cut. For a page in your last build, this is the wording students actually get. For any other, it is the page before the rewrite, and **See the student wording** runs the rewrite on that one page so you can read it before deciding. That sends the page to your AI provider (without its Teacher notes) and uses a little credit, so it asks first. Nothing is published, and building the page unchanged reuses the same wording for free.
   - **Edit** — the page body in a plain text box, Teacher notes included. Saving leaves the frontmatter alone. If the page changed on disk while you were editing (in Obsidian, or by your AI), nothing is overwritten: the app shows both versions and you choose.
   - **Publish to students** / **Remove from site** — sets or clears `publish: public`. Nothing reaches students until the next build is put online.
+- **Your files** — each course page (and Shared) has a place to drop files. Adding a file only stores it; **Read new files** has your AI make sense of it. It lists what would be sent and the estimated cost first, like drafting does, then reads the files one at a time. You get two things:
+  - **A private note on each file**, saved under `source-notes/` in that course: what it is, its main points, its dates and graded work, and where it disagrees with your pages. Notes can never be published, even with `publish: public` set by hand, because one may describe a test. A file that has not changed is not offered again, and a note never replaces an earlier one.
+  - **Suggested changes** to the course overview, the assessment register and the unit plans, at most five per file. Each shows the lines before and after, with **Accept** and **Skip**. Nothing changes until you accept, and a suggestion whose lines you have since edited can no longer be accepted. Teacher notes are never sent, so no suggestion can touch them. Plans under `prior-plans/` get a note but suggest nothing.
+
+  PDF, Word and text files can be read. Scans, photos, slides and spreadsheets are stored but not read yet. Leave out files that name students.
+
 - **Draft a plan** — on any course, your AI writes a first version of one unit or lesson plan from your own files. It works in three steps, and you can stop at each:
   1. Say what the plan covers, tick the files to build it from (PDF, Word or text), and give the first date if you know it. For a unit, choose the days the course meets and the app works out the session dates itself, skipping holidays and stopping at the end of term.
-  2. **Check what will be sent** reads the files on your computer and lists exactly what would go to your AI provider: the text of those files, and the calendar, course overview, assessment register and neighbouring plan from your vault, without their Teacher notes. It also estimates the cost. Nothing is sent until you press **Send and write the draft**.
+  2. **Check what will be sent** reads the files on your computer and lists exactly what would go to your AI provider: the text of those files, and the calendar, course overview, assessment register, neighbouring plan and notes on your other files from your vault, without their Teacher notes. It also estimates the cost. Nothing is sent until you press **Send and write the draft**.
   3. Read the draft. Anything in it that looks made up is listed at the top: a date or web address that was in nothing you gave it, a wrong weekday, a session left out, a blank left unfilled. Ask for changes, discard it, or **Save as a private page**.
 
   Saving only ever adds a new page, which is private until you publish it. It also adds the page to `index.md` and `log.md`, and, if the vault is a git repository, commits those three files as the AI's own draft, so `npm run pilot` can tell what you changed afterwards. Scanned PDFs have no text to read and are refused. Leave out files that name students.
@@ -66,12 +72,14 @@ The server binds to `127.0.0.1` only, so it is not reachable from the school net
 
 - the `publish:` key on a page you published or removed;
 - a page's body, when you save an edit;
+- a note on each file you had read, with its lines in `index.md` and `log.md` and a commit of those files;
+- the lines a suggestion showed you, when you accept it, with a line in `log.md` and a commit of both;
 - a plan you drafted, when you save it, with its lines in `index.md` and `log.md` and a commit of those files;
 - a new course's folders and its two starter pages, and the lines about a course in `CLAUDE.md`, `index.md` and `log.md` when you create or remove one;
 - files you add under `raw/<course>/`;
 - moves into `.trash/` when you remove a course or a source file. Nothing is deleted outright.
 
-Creating or removing a course also rewrites the `courses` list in `wiki-site.config.json`. A build never writes to the vault: it writes `content/` and `reframe-cache.json` in this folder. Previews are kept in `preview-cache.json`, which is never committed, because a page you only previewed is still private.
+Creating or removing a course also rewrites the `courses` list in `wiki-site.config.json`. A build never writes to the vault: it writes `content/` and `reframe-cache.json` in this folder. Previews are kept in `preview-cache.json`, which is never committed, because a page you only previewed is still private. Suggestions waiting for an answer are kept the same way, in `pending-changes.json`.
 
 It is deliberately API-shaped (the UI calls endpoints, never the filesystem), which is what makes the next two steps cheap: an Electron wrapper reuses this server and this UI unchanged, and a hosted version reuses the same endpoints with different storage behind them.
 
@@ -172,7 +180,7 @@ The suite is mutation-checked: deliberately loosening the allowlist, stopping th
 
 Every push runs all of this on Linux, macOS and Windows (`.github/workflows/ci.yml`). The daily publish is a macOS job, so its tests are skipped on Windows.
 
-`plan-draft.test.mjs` and `source-text.test.mjs` cover drafting: a reply cannot publish itself, link to a page that is not there or slip in a date nobody gave it, and Teacher notes are never sent.
+`plan-draft.test.mjs` and `source-text.test.mjs` cover drafting: a reply cannot publish itself, link to a page that is not there or slip in a date nobody gave it, and Teacher notes are never sent. `source-notes.test.mjs` covers reading files: a suggestion must match the page exactly or it is dropped, it cannot reach Teacher notes, and a note cannot be published.
 
 The other safety properties have a file each. `reframe.test.mjs`: a date the model changes never publishes, and respelling one is not mistaken for a change. `request-guard.test.mjs`: the local app answers itself and nobody else's web page. `host-visibility.test.mjs`: a password-protected site is never sent to a public repository, and not knowing counts as no. `middleware.test.ts`: the password gate and its limit on guesses. `providers.test.mjs`: a missing key, a rejected key or no connection stops the build with a plain explanation.
 

@@ -14,7 +14,7 @@ import { join } from "node:path"
 import { execFileSync } from "node:child_process"
 import { loadConfig, CONFIG_PATH } from "./config.mjs"
 import { parseCalendar } from "./date-check.mjs"
-import { isPublic } from "./filter.mjs"
+import { isPublished } from "./filter.mjs"
 import { remoteVisibility } from "./host-visibility.mjs"
 import { resolveKey } from "./credentials.mjs"
 import { hasGitIdentity, IDENTITY_COMMANDS } from "./git-identity.mjs"
@@ -84,7 +84,7 @@ if (cfg) {
     const pages = []
     for (const f of files) {
       const raw = await readFile(f, "utf8")
-      pages.push({ f, public: isPublic(raw.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "") })
+      pages.push({ f, public: isPublished(f, raw.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "") })
     }
     const pub = pages.filter((p) => p.public).length
     ok("Vault", `${files.length} page(s) at ${cfg.vault}`)

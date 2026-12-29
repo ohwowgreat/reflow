@@ -136,7 +136,7 @@ function courseTable(lines) {
   return { head, first: Math.min(head + 2, end), end }
 }
 
-const appendLog = (wiki, title, note, op = "update") =>
+export const appendLog = (wiki, title, note, op = "update") =>
   editPage(
     join(wiki, "log.md"),
     (page) => `${page.trimEnd()}\n\n## [${today()}] ${op} | ${title}\n\n${note}\n`,
@@ -180,9 +180,9 @@ export async function recordCourse({ root, wiki, course }) {
   return missed({ "the course table in CLAUDE.md": table, "index.md": index, "log.md": log })
 }
 
-// A plan drafted in the app: its line in the index goes under its course's own
-// lines, and the log says what it was drafted from.
-export async function recordPlan({ wiki, dir, rel, title, note }) {
+// A page written in the app: its line in the index goes under its course's own
+// lines, and the log says what it was written from.
+export async function recordPage({ wiki, dir, rel, title, line, did, note }) {
   const target = rel.replace(/\.md$/, "")
   const index = await editPage(join(wiki, "index.md"), (page) => {
     const lines = page.split("\n")
@@ -193,10 +193,10 @@ export async function recordPlan({ wiki, dir, rel, title, note }) {
         .startsWith(`[[${dir}/`),
     )
     if (last < 0) return null
-    lines.splice(last + 1, 0, `- [[${target}|${title}]] — draft, not yet reviewed`)
+    lines.splice(last + 1, 0, `- [[${target}|${title}]] — ${line}`)
     return lines.join("\n")
   })
-  const log = await appendLog(wiki, `Drafted: ${title}`, note, "ingest")
+  const log = await appendLog(wiki, `${did}: ${title}`, note, "ingest")
   return missed({ "index.md": index, "log.md": log })
 }
 

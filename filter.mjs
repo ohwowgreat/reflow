@@ -13,6 +13,15 @@
 // appearing anywhere but at the start of a line all fail safe to private.
 export const isPublic = (frontmatter) => /^publish:\s*["']?public["']?\s*$/m.test(frontmatter)
 
+// Notes on the teacher's source files. They can describe a test or an answer key,
+// so unlike every other page they have no way to be published: the key is
+// ignored on them, by the app and by the build.
+export const NOTES_FOLDER = "source-notes"
+export const isSourceNote = (rel) => rel.toLowerCase().split(/[\\/]/).includes(NOTES_FOLDER)
+
+// Whether a vault page goes on the site. This, not the key alone, is the test.
+export const isPublished = (rel, frontmatter) => isPublic(frontmatter) && !isSourceNote(rel)
+
 // The reserved teacher-only tail. Everything from the first Teacher notes
 // marker to the END OF FILE is removed: structural truncation, not section
 // parsing, so content below it can never survive, even under later headings

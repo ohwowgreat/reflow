@@ -20,6 +20,10 @@ pilot-usage.jsonl
 # are still private. The build reads it, so a previewed page is not paid for twice.
 preview-cache.json
 
+# Changes the app has suggested to vault pages, waiting for a yes or no. Never
+# committed: they quote pages that are private.
+pending-changes.json
+
 # Secrets — SITE_PASSWORD and API keys live in the environment (Vercel / Keychain)
 # and a local .env, never in git.
 .env

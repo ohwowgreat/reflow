@@ -26,7 +26,9 @@ Before doing anything in this folder, read this file all the way through. It tel
 Each course has two workspaces:
 
 - `raw/<code>/` — immutable syllabi, schedules, readings, briefs, prior plans, transcripts. Intake folders: `resources/`, `transcripts/`, `prior-plans/`.
-- `wiki/classes/<code>/` — editable course overview, `unit-plans/`, `lesson-plans/`, `assessments/`.
+- `wiki/classes/<code>/` — editable course overview, `unit-plans/`, `lesson-plans/`, `assessments/`, `source-notes/`.
+
+`source-notes/` holds one private note per file in `raw/<code>/`, written when the teacher has the app read it. Read the note before the file, and reuse it rather than writing a second. Never put `publish: public` on one: the publish engine ignores it there, because a note may describe a test.
 
 `prior-plans/` holds older plans from previous years. They are **reference, not authority**: mine them for structure, activities, sequencing, and timings, but never let their dates or schedules override the current calendar. Credit them in a new plan's `sources:` when you borrow.
 

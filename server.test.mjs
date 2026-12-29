@@ -281,3 +281,66 @@ test("drafting a plan sends nothing until asked, and saves nothing until told", 
   assert.doesNotMatch(text, /^publish:/m)
   assert.equal((await app.post("/api/draft/save", { id: changed.data.id })).status, 404)
 })
+
+test("reading a file sends it once asked, and changes a page only when accepted", async (t) => {
+  const row = "| A1 | <item name> | <Wed 2026-09-23 or TBC> | <format> | <weight> | |"
+  const sent = []
+  const model = createServer(async (req, res) => {
+    let body = ""
+    for await (const c of req) body += c
+    sent.push(JSON.parse(body).messages[1].content)
+    const content =
+      "<note>\n# Syllabus\n\n## What it is\nA syllabus.\n</note>\n<changes>\n" +
+      '<change page="classes/bio/assessments/bio-s1-assessments"><why>It names the test.</why>' +
+      `<find>${row}</find><replace>${row.replace("<item name>", "Cell test")}</replace></change>\n</changes>`
+    res.setHeader("content-type", "application/json")
+    res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }))
+  })
+  await new Promise((ready) => model.listen(0, "127.0.0.1", ready))
+  const baseUrl = `http://127.0.0.1:${model.address().port}/v1`
+  const s = await makeSite({
+    config: { provider: { kind: "openai-compatible", baseUrl, model: "x" } },
+  })
+  const app = await startApp(s.site)
+  t.after(async () => {
+    await app.stop()
+    model.close()
+    await rm(s.root, { recursive: true, force: true, maxRetries: 10 })
+  })
+  const register = join(s.wiki, "classes/bio/assessments/bio-s1-assessments.md")
+  const rel = "bio/syllabus.txt"
+  await writeFile(join(s.vaultRoot, "raw", rel), "Cell test in November.")
+  await writeFile(join(s.vaultRoot, "raw", "bio", "bad.pdf"), "not a pdf")
+
+  const ask = (sources) => app.post("/api/notes/check", { dir: "classes/bio", sources })
+  assert.equal((await ask(["../wiki/index.md"])).status, 404)
+  assert.equal((await ask([])).status, 400)
+  const check = await ask([rel, "bio/bad.pdf"])
+  assert.equal(check.data.problem, null)
+  assert.match(check.data.files[1].problem, /could not be read/)
+  assert.equal(sent.length, 0)
+
+  const { checked } = check.data
+  assert.equal((await app.post("/api/notes", { checked, rel: "bio/bad.pdf" })).status, 404)
+  const read = await app.post("/api/notes", { checked, rel })
+  assert.equal(read.status, 201)
+  assert.equal(read.data.changes, 1)
+  assert.equal(sent.length, 1)
+  assert.equal((await app.post("/api/notes", { checked, rel })).status, 409)
+
+  const { data: state } = await app.get("/api/state")
+  assert.equal(state.materials.find((m) => m.rel === rel).note, read.data.rel)
+  const [change] = state.changes
+  assert.equal(change.fits, true)
+  assert.match(await readFile(register, "utf8"), /\| A1 \| <item name>/)
+
+  const { data: note } = await app.get(`/api/page?rel=${encodeURIComponent(read.data.rel)}`)
+  const publish = { rel: read.data.rel, version: note.version }
+  assert.equal((await app.post("/api/approve", publish)).status, 400)
+  assert.equal((await app.post("/api/preview", publish)).status, 400)
+
+  assert.equal((await app.post("/api/changes/accept", { id: change.id })).status, 200)
+  assert.match(await readFile(register, "utf8"), /\| A1 \| Cell test \| </)
+  assert.equal((await app.post("/api/changes/accept", { id: change.id })).status, 404)
+  assert.deepEqual((await app.get("/api/state")).data.changes, [])
+})

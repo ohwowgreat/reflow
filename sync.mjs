@@ -31,7 +31,7 @@ import { join, dirname } from "node:path"
 import { loadConfig } from "./config.mjs"
 import { reframeAll, leakProblems, ALLOW_HINT } from "./reframe.mjs"
 import { ProviderError } from "./providers.mjs"
-import { isPublic, cleanFrontmatter, heroFigure } from "./filter.mjs"
+import { isPublished, cleanFrontmatter, heroFigure } from "./filter.mjs"
 import { beforeRewrite, afterRewrite, titleOf } from "./student-page.mjs"
 import { splitFrontmatter } from "./vault-pages.mjs"
 import { toRel } from "./paths.mjs"
@@ -67,7 +67,7 @@ for (const file of files) {
   all.push({ rel: toRel(VAULT, file), fm, raw: body })
 }
 
-const published = all.filter((f) => isPublic(f.fm))
+const published = all.filter((f) => isPublished(f.rel, f.fm))
 const publishedTargets = new Set(published.map((f) => f.rel.replace(/\.md$/, "")))
 
 const pageTitles = new Map()

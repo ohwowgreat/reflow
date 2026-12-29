@@ -25,6 +25,7 @@ import { join, sep } from "node:path"
 import { homedir } from "node:os"
 import { execFileSync } from "node:child_process"
 import { loadConfig } from "./config.mjs"
+import { isSourceNote } from "./filter.mjs"
 import { isMain, vaultRootOf } from "./paths.mjs"
 
 const HERE = import.meta.dirname
@@ -178,6 +179,7 @@ async function editRate(vaultRoot, vaultWiki) {
   for (const [file, draft] of baseline) {
     // Only course plans count toward the gate — the index, log, and calendar
     // are bookkeeping the teacher is expected to touch.
+    if (isSourceNote(file)) continue // notes on files, not plans
     if (!/\/(lesson-plans|unit-plans|assessments)\//.test(file) && !/\/classes\//.test(file))
       continue
     let current

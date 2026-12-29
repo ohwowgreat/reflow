@@ -3,12 +3,13 @@
 //
 // A small HTTP server that runs on the teacher's own machine and serves a
 // browser UI. The vault and the teacher's materials stay on this machine: the
-// app reads and writes them here and sends them nowhere. Four things leave:
+// app reads and writes them here and sends them nowhere. Five things leave:
 // a build sends the pages the teacher approved to the configured model for the
 // student-voice rewrite; previewing the student wording sends that one page,
 // Teacher notes already cut, to the same model, after asking; drafting a plan
 // sends the text of the source files the teacher ticked, and the few vault pages
-// listed beside them, to the same model; and "put it online" pushes the finished
+// listed beside them, to the same model; reading new files sends the same kind of
+// thing, to be made into notes; and "put it online" pushes the finished
 // build to the site host.
 //
 // Deliberately framework-free (node:http) and deliberately
@@ -39,6 +40,14 @@
 //   Ask the model
 //   POST /api/preview           rewrite one page as a build would, without
 //                               publishing it                   {rel, version}
+//
+//   Read new files
+//   POST /api/notes/check       read the files here and say exactly what would be
+//                               sent; sends nothing             {dir, sources}
+//   POST /api/notes             read one of them into a private note, and keep
+//                               the changes it suggests         {checked, rel}
+//   POST /api/changes/accept    make one suggested change       {id}
+//   POST /api/changes/skip      drop it                         {id}
 //
 //   Draft a plan
 //   GET  /api/draft/options?dir=    the course's style and next free numbers
@@ -72,7 +81,7 @@ import { spawn, execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { CONFIG_PATH, loadConfig } from "./config.mjs"
 import { addSourceFile, createCourse, trashCourse } from "./course-workspace.mjs"
-import { isPublic, stripTeacherNotes } from "./filter.mjs"
+import { isPublished, isSourceNote, stripTeacherNotes } from "./filter.mjs"
 import { loadCalendar, checkPageDates } from "./date-check.mjs"
 import { leakProblems, recordUsage, reframeAll } from "./reframe.mjs"
 import { ProviderError } from "./providers.mjs"
@@ -88,6 +97,15 @@ import {
   saveDraft,
   writeDraft,
 } from "./plan-draft.mjs"
+import {
+  applyChange,
+  changeStore,
+  prepareReading,
+  readFiles,
+  saveNote,
+  stillFits,
+  writeNote,
+} from "./source-notes.mjs"
 import { canRead } from "./source-text.mjs"
 import { nextStep } from "./status.mjs"
 import { refusal } from "./request-guard.mjs"
@@ -162,6 +180,7 @@ async function walk(dir) {
 // in the review queue looking like work.
 function classify(rel) {
   if (/^(index|log)\.md$/.test(rel)) return "bookkeeping"
+  if (isSourceNote(rel)) return "source"
   if (rel.startsWith("shared/")) return "shared"
   if (rel.includes("/lesson-plans/")) return "lesson"
   if (rel.includes("/unit-plans/")) return "unit"
@@ -183,17 +202,23 @@ async function readVault() {
     const tn = stripTeacherNotes(body)
     // The teacher sees the same date findings the publish gate will enforce,
     // before they try to publish rather than after it blocks them.
-    const dateIssues = rel === cfg.calendarPage ? [] : checkPageDates(rel, tn.body, calendar)
+    // A note on a source file repeats that file's dates, right or wrong, and is
+    // never published, so neither check has anything to say about it.
+    const note = isSourceNote(rel)
+    const dateIssues =
+      note || rel === cfg.calendarPage ? [] : checkPageDates(rel, tn.body, calendar)
     // The same tripwires the publish run will apply, shown while the teacher
     // can still act on them. Finding out after the build that a page reads as
     // teacher prose is finding out too late.
-    const leakIssues = leakProblems(tn.body, cfg.leakMarkers ?? [], cfg.allowPhrases ?? [])
+    const leakIssues = note
+      ? []
+      : leakProblems(tn.body, cfg.leakMarkers ?? [], cfg.allowPhrases ?? [])
     pages.push({
       rel,
       title: titleOf(fm) ?? rel,
       kind: classify(rel),
       course: courseOf(rel),
-      approved: isPublic(fm),
+      approved: isPublished(rel, fm),
       hasTeacherNotes: tn.stripped,
       words: tn.body.split(/\s+/).filter(Boolean).length,
       updated: fm.match(/^last_updated:\s*(\S+)/m)?.[1] ?? null,
@@ -207,6 +232,11 @@ async function readVault() {
 
 async function materials() {
   const out = []
+  const read = await readFiles({
+    vault: VAULT,
+    raw: RAW,
+    dirs: [...cfg.courses.map((c) => c.dir), "shared"],
+  })
   for (const file of await walk(RAW)) {
     if (basename(file).startsWith(".")) continue
     const s = await stat(file)
@@ -218,11 +248,15 @@ async function materials() {
       size: s.size,
       ext: extname(file).slice(1).toLowerCase(),
       readable: canRead(file),
+      note: read.get(rel)?.note ?? null,
+      changed: read.get(rel)?.changed ?? false,
       modified: s.mtimeMs,
     })
   }
   return out.sort((a, b) => a.rel.localeCompare(b.rel))
 }
+
+const NOTE_IS_PRIVATE = "Notes on your files are only for you, so they cannot be published."
 
 // ── One page, as students would read it ─────────────────────────────────────
 
@@ -234,7 +268,7 @@ async function publishedWith(rel) {
     if (!file.endsWith(".md")) continue
     const target = toRel(VAULT, file).replace(/\.md$/, "")
     const { fm } = splitFrontmatter(await readFile(file, "utf8"))
-    if (isPublic(fm)) targets.add(target)
+    if (isPublished(target, fm)) targets.add(target)
     if (targets.has(target) && titleOf(fm)) titles.set(target, titleOf(fm))
   }
   return { targets, titles }
@@ -266,6 +300,7 @@ async function builtPage(rel, full) {
 // words. It is kept apart from the build's cache, which is committed and sent
 // to the host: a page someone only previewed is still private.
 async function previewRewrite(rel, version) {
+  if (isSourceNote(rel)) throw new UserError(NOTE_IS_PRIVATE)
   const { body, version: now } = await readPage(safeVaultPath(rel))
   if (version !== now)
     throw new UserError("This page changed on disk after you opened it. Open it again first.", 409)
@@ -320,6 +355,14 @@ const keep = (map, value) => {
   return id
 }
 
+// Saving touches the index, the log and git, so only one save runs at a time.
+let lastSave = Promise.resolve()
+const inTurn = (save) => {
+  const mine = lastSave.then(save)
+  lastSave = mine.catch(() => {})
+  return mine
+}
+
 function modelName() {
   if (PROVIDER.kind === "anthropic") return `Claude (${PROVIDER.model})`
   const { hostname, host } = new URL(PROVIDER.baseUrl)
@@ -330,35 +373,42 @@ function modelName() {
 
 // From a short draft that is right first time to a long one that needs a second
 // try. Null when the model's price is not known: no figure beats a wrong one.
-function costRange(chars) {
+function costRange(chars, [short, long] = [2500, 9000]) {
   const usage = (output) => ({ input: Math.ceil(chars / 3), output, cacheRead: 0, cacheWrite: 0 })
   if (PROVIDER.kind !== "anthropic") return null
-  const low = cost(PROVIDER.model, usage(2500))
-  return low === null ? null : { low, high: 2 * cost(PROVIDER.model, usage(9000)) }
+  const low = cost(PROVIDER.model, usage(short))
+  return low === null ? null : { low, high: 2 * cost(PROVIDER.model, usage(long)) }
 }
 
-async function checkDraft(input) {
-  const chosen = Array.isArray(input.sources) ? [...new Set(input.sources)] : []
+// The files a request names, each confined to raw/ and to this class or Shared.
+async function chosenSources(input) {
   const code = basename(String(input.dir ?? ""))
   const sources = []
-  for (const rel of chosen) {
+  for (const rel of Array.isArray(input.sources) ? new Set(input.sources) : []) {
     const full = await safeRawFile(rel)
     if (![code, "shared"].includes(rel.split("/")[0]))
       throw new UserError("Choose files from this course or from Shared.")
     sources.push({ rel, full })
   }
+  return sources
+}
+
+const fileSummary = (f) => ({
+  rel: f.rel,
+  problem: f.problem ?? null,
+  words: f.text ? f.text.split(/\s+/).filter(Boolean).length : 0,
+})
+
+async function checkDraft(input) {
+  const sources = await chosenSources(input)
   const prep = await prepareDraft({ cfg, vault: VAULT, root: VAULT_ROOT, input, sources })
   const problem = prepProblem(prep)
   return {
     checked: problem ? null : keep(checkedDrafts, prep),
     problem,
     to: modelName(),
-    files: prep.files.map((f) => ({
-      rel: f.rel,
-      problem: f.problem ?? null,
-      words: f.text ? f.text.split(/\s+/).filter(Boolean).length : 0,
-    })),
-    pages: prep.pages.map((p) => ({ rel: p.rel, title: p.title })),
+    files: prep.files.map(fileSummary),
+    pages: [...prep.pages, ...prep.notes].map((p) => ({ rel: p.rel, title: p.title })),
     dates: prep.when.dates,
     skipped: prep.when.skipped,
     short: prep.when.short,
@@ -396,12 +446,84 @@ async function keepDraft(id) {
   if (!draft) throw new UserError("That draft is no longer in memory, or is already saved.", 404)
   writtenDrafts.delete(id) // a second click must not save it twice
   try {
-    return await saveDraft({ vault: VAULT, root: VAULT_ROOT, ...draft })
+    return await inTurn(() => saveDraft({ vault: VAULT, root: VAULT_ROOT, ...draft }))
   } catch (err) {
     writtenDrafts.set(id, draft)
     throw err
   }
 }
+
+// ── Reading new files ───────────────────────────────────────────────────────
+// The same two steps as drafting, then one request per file, so a long batch
+// shows its progress and one bad file does not lose the others.
+
+const checkedReadings = new Map()
+const pendingChanges = changeStore(join(HERE, "pending-changes.json"))
+
+async function checkReading(input) {
+  const sources = await chosenSources(input)
+  const prep = await prepareReading({ cfg, vault: VAULT, dir: input.dir, sources })
+  const good = prep.files.filter((f) => f.text)
+  const costs = good.map((f) => costRange(f.chars, [1200, 5000]))
+  const sum = (k) => costs.reduce((n, c) => n + c[k], 0)
+  return {
+    checked: good.length ? keep(checkedReadings, prep) : null,
+    problem: good.length ? null : "None of these files can be read.",
+    to: modelName(),
+    files: prep.files.map(fileSummary),
+    pages: prep.pages.map((p) => ({ rel: p.rel, title: p.title })),
+    cost: costs.every(Boolean) && costs.length ? { low: sum("low"), high: sum("high") } : null,
+  }
+}
+
+async function readSource({ checked, rel }) {
+  const prep = checkedReadings.get(checked)
+  const file = prep?.files.find((f) => f.rel === rel && f.text)
+  if (!file) throw new UserError("That is no longer in memory. Check what will be sent again.", 404)
+  if (file.busy) throw new UserError("This file is being read, or has been already.", 409)
+  file.busy = true
+  try {
+    const reply = await writeNote(prep, file, {
+      vault: VAULT,
+      provider: PROVIDER,
+      pending: await pendingChanges.list(),
+      onUsage: (rows) => recordUsage(join(HERE, "pilot-usage.jsonl"), PROVIDER, rows, "read"),
+    })
+    const saved = await inTurn(() =>
+      saveNote({ vault: VAULT, root: VAULT_ROOT, prep, file, reply }),
+    )
+    const titles = new Map(prep.pages.map((p) => [p.rel, p.title]))
+    await pendingChanges.add(
+      reply.changes.map((c) => ({
+        ...c,
+        id: randomUUID(),
+        dir: prep.course.dir,
+        title: titles.get(c.rel) ?? c.rel,
+        from: rel,
+      })),
+    )
+    return { ...saved, problems: reply.problems, changes: reply.changes.length }
+  } catch (err) {
+    file.busy = false
+    throw err
+  }
+}
+
+async function waitingChanges() {
+  const all = await pendingChanges.list()
+  return Promise.all(all.map(async (c) => ({ ...c, fits: await stillFits(VAULT, c) })))
+}
+
+const acceptChange = (id) =>
+  inTurn(async () => {
+    const change = (await pendingChanges.list()).find((c) => c.id === id)
+    if (!change) throw new UserError("That suggestion has already been dealt with.", 404)
+    // The list is a file on disk. Its paths get the same check as a request's.
+    safeVaultPath(change.rel)
+    await applyChange({ vault: VAULT, root: VAULT_ROOT, change })
+    await pendingChanges.remove(id)
+    return { rel: change.rel }
+  })
 
 // ── Pipeline status: where things stand, and what to do next ────────────────
 // The Home tab is built on this. Three consistency states walked in order:
@@ -561,6 +683,7 @@ const server = createServer(async (req, res) => {
         calendarPage: cfg.calendarPage,
         pages,
         materials: await materials(),
+        changes: await waitingChanges(),
       })
     }
 
@@ -569,7 +692,7 @@ const server = createServer(async (req, res) => {
       const full = safeVaultPath(rel)
       const { fm, body, version } = await readPage(full)
       const { page, titles, notes } = await studentPage(rel, body)
-      const approved = isPublic(fm)
+      const approved = isPublished(rel, fm)
       return json(res, 200, {
         rel,
         frontmatter: fm,
@@ -580,7 +703,7 @@ const server = createServer(async (req, res) => {
         plainHtml: previewHtml(afterRewrite(page, titles)),
         built: approved ? await builtPage(rel, full) : null,
         // Pages already written for students are never rewritten.
-        rewrites: !cfg.skipReframe.includes(rel),
+        rewrites: !cfg.skipReframe.includes(rel) && !isSourceNote(rel),
       })
     }
 
@@ -609,6 +732,20 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "POST" && path === "/api/draft/save")
       return json(res, 201, await keepDraft((await readBody(req)).id))
+
+    if (req.method === "POST" && path === "/api/notes/check")
+      return json(res, 200, await checkReading(await readBody(req)))
+
+    if (req.method === "POST" && path === "/api/notes")
+      return json(res, 201, await readSource(await readBody(req)))
+
+    if (req.method === "POST" && path === "/api/changes/accept")
+      return json(res, 200, await acceptChange((await readBody(req)).id))
+
+    if (req.method === "POST" && path === "/api/changes/skip") {
+      await pendingChanges.remove((await readBody(req)).id)
+      return json(res, 200, { skipped: true })
+    }
 
     if (path === "/api/material") {
       const full = await safeRawFile(url.searchParams.get("rel"))
@@ -648,6 +785,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && (path === "/api/approve" || path === "/api/unapprove")) {
       const { rel, version } = await readBody(req)
       const approved = path === "/api/approve"
+      if (approved && isSourceNote(String(rel))) throw new UserError(NOTE_IS_PRIVATE)
       return json(res, 200, {
         rel,
         approved,
