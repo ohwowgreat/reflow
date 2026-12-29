@@ -15,6 +15,7 @@ import { rewriteDateProblems } from "./date-check.mjs"
 import { stripTeacherNotes } from "./filter.mjs"
 import { vaultIdentity } from "./git-identity.mjs"
 import { ProviderError, makeCaller } from "./providers.mjs"
+import { alreadyCopied } from "./page-pictures.mjs"
 import { sourceText } from "./source-text.mjs"
 import { titleOf } from "./student-page.mjs"
 import { UserError } from "./user-error.mjs"
@@ -60,15 +61,18 @@ export async function vaultPage(vault, rel) {
   return { rel, title: titleOf(fm) ?? rel, text, facts: text.replace(BLANK, "TBC").trim() }
 }
 
-// A few at a time: each file is read in a process of its own.
-export async function readSources(sources) {
+// A few at a time: each file is read in a process of its own. A scan comes back
+// as text if the model has copied it out before, and otherwise with the numbers
+// of the pages still to be looked at.
+export async function readSources(sources, scans) {
   const files = []
   for (let i = 0; i < sources.length; i += 4)
     files.push(
       ...(await Promise.all(
-        sources
-          .slice(i, i + 4)
-          .map(async ({ rel, full }) => ({ rel, ...(await sourceText(full)) })),
+        sources.slice(i, i + 4).map(async ({ rel, full }) => {
+          const got = await sourceText(full)
+          return { rel, full, ...(got.pictures ? await alreadyCopied(full, got, scans) : got) }
+        }),
       )),
     )
   return files

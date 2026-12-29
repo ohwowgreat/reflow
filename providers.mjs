@@ -6,6 +6,9 @@
 // gateways, Ollama, LM Studio, and any other local or self-hosted server —
 // one config surface for all of them.
 //
+// `user` is text, or a list of {text} and {jpeg} parts (base64) for a model that
+// can look at pictures.
+//
 // Errors are classified, not swallowed: a ProviderError with fatal=true means
 // every remaining page would fail the same way (bad credentials, unreachable
 // endpoint), so the sync aborts before touching content/. Non-fatal errors are
@@ -27,6 +30,19 @@ export class ProviderError extends Error {
 // Part of the reframe cache key: two providers serving a model with the same
 // name must not share cache entries.
 export const providerId = (p) => [p.kind, p.baseUrl ?? "", p.model].join("|")
+
+const claudePicture = (data) => ({
+  type: "image",
+  source: { type: "base64", media_type: "image/jpeg", data },
+})
+const openaiPicture = (data) => ({
+  type: "image_url",
+  image_url: { url: `data:image/jpeg;base64,${data}` },
+})
+const parts = (user, picture) =>
+  typeof user === "string"
+    ? user
+    : user.map((p) => (p.jpeg ? picture(p.jpeg) : { type: "text", text: p.text }))
 
 export function makeCaller(provider) {
   if (provider.kind === "anthropic") return anthropicCaller(provider)
@@ -62,7 +78,7 @@ function anthropicCaller(provider) {
           model: provider.model,
           max_tokens: provider.maxTokens ?? 32000,
           system,
-          messages: [{ role: "user", content: user }],
+          messages: [{ role: "user", content: parts(user, claudePicture) }],
         })
         .finalMessage()
     } catch (err) {
@@ -129,7 +145,7 @@ function openaiCaller(provider) {
           max_tokens: provider.maxTokens ?? 16000,
           messages: [
             { role: "system", content: system },
-            { role: "user", content: user },
+            { role: "user", content: parts(user, openaiPicture) },
           ],
         }),
       })

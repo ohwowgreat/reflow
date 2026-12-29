@@ -3,6 +3,7 @@
 
 import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
+import sharp from "sharp"
 import { createServer } from "node:http"
 import { existsSync } from "node:fs"
 import { readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
@@ -258,7 +259,9 @@ test("drafting a plan sends nothing until asked, and saves nothing until told", 
   const check = await app.post("/api/draft/check", { ...form, sources: ["bio/syllabus.txt"] })
   assert.equal(check.status, 200)
   assert.match(check.data.to, /on this computer/)
-  assert.deepEqual(check.data.files, [{ rel: "bio/syllabus.txt", problem: null, words: 3 }])
+  assert.deepEqual(check.data.files, [
+    { rel: "bio/syllabus.txt", problem: null, words: 3, pictures: 0, pages: 0, remark: null },
+  ])
   assert.equal(sent.length, 0)
 
   const draft = await app.post("/api/draft", { checked: check.data.checked })
@@ -343,4 +346,62 @@ test("reading a file sends it once asked, and changes a page only when accepted"
   assert.match(await readFile(register, "utf8"), /\| A1 \| Cell test \| </)
   assert.equal((await app.post("/api/changes/accept", { id: change.id })).status, 404)
   assert.deepEqual((await app.get("/api/state")).data.changes, [])
+})
+
+test("a photo is sent as a picture only once asked, and copied out only once", async (t) => {
+  const sent = []
+  const model = createServer(async (req, res) => {
+    let body = ""
+    for await (const c of req) body += c
+    const user = JSON.parse(body).messages[1].content
+    sent.push(user)
+    res.setHeader("content-type", "application/json")
+    const content = Array.isArray(user)
+      ? "[page 1]\nQuiz on Wed 16 September 2026"
+      : "<note>\n# Board photo\n\n## What it is\nA quiz date.\n</note><changes></changes>"
+    res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }))
+  })
+  await new Promise((ready) => model.listen(0, "127.0.0.1", ready))
+  const s = await makeSite({
+    config: {
+      provider: {
+        kind: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${model.address().port}/v1`,
+        model: "x",
+      },
+    },
+  })
+  const app = await startApp(s.site)
+  t.after(async () => {
+    await app.stop()
+    model.close()
+    await rm(s.root, { recursive: true, force: true, maxRetries: 10 })
+  })
+  const page = { create: { width: 90, height: 60, channels: 3, background: "#fff" } }
+  await sharp(page)
+    .jpeg()
+    .toFile(join(s.vaultRoot, "raw", "bio", "board.jpg"))
+  const form = { dir: "classes/bio", sources: ["bio/board.jpg"] }
+
+  const check = await app.post("/api/notes/check", form)
+  assert.deepEqual(check.data.files, [
+    { rel: "bio/board.jpg", problem: null, words: 0, pictures: 1, pages: 1, remark: null },
+  ])
+  assert.equal(sent.length, 0)
+
+  const read = await app.post("/api/notes", { checked: check.data.checked, rel: "bio/board.jpg" })
+  assert.equal(read.status, 201)
+  assert.equal(sent.length, 2)
+  assert.match(sent[0][1].image_url.url, /^data:image\/jpeg;base64,/)
+  assert.match(sent[1], /Quiz on Wed 16 September 2026/)
+  assert.match(
+    await readFile(join(s.wiki, read.data.rel), "utf8"),
+    /Read from pictures of the pages/,
+  )
+
+  // From here on it is text: checking again finds words, and drafting takes it.
+  assert.equal((await app.post("/api/notes/check", form)).data.files[0].pictures, 0)
+  const draft = { ...form, kind: "lesson", style: "studio", first: "2026-09-16" }
+  assert.equal((await app.post("/api/draft/check", draft)).data.files[0].problem, null)
+  assert.equal(sent.length, 2)
 })

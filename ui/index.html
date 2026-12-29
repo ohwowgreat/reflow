@@ -1794,7 +1794,9 @@
                 const r = d.done[i]
                 const state = !r
                   ? i === d.done.length && d.busy
-                    ? "Reading… this can take a minute"
+                    ? d.check.files.find((x) => x.rel === rel)?.pictures
+                      ? "Reading the pages… this can take a few minutes"
+                      : "Reading… this can take a minute"
                     : "Waiting"
                   : r.error
                     ? r.error
@@ -1871,7 +1873,7 @@
                     el("span", {
                       className: "help",
                       textContent: !x.readable
-                        ? "PDF, Word and text files only"
+                        ? x.instead
                         : !x.note
                           ? "New"
                           : x.changed
@@ -2172,7 +2174,7 @@
                     className: "help",
                     textContent: x.readable
                       ? (x.course === "shared" ? "Shared · " : "") + fmtSize(x.size)
-                      : "PDF, Word and text files only",
+                      : x.instead,
                   }),
                 ])
               })
@@ -2273,15 +2275,30 @@
             textContent: `This goes to ${c.to}`,
           }),
         ])
-        if (c.files.length)
+        const scans = c.files.filter((x) => x.pictures && !x.problem)
+        if (scans.length)
+          box.append(
+            strong("Pictures of these pages, which have no text to send"),
+            list(
+              scans.map((x) =>
+                line(
+                  x.pictures === x.pages
+                    ? `${x.rel} (${count(x.pages, "page")})`
+                    : `${x.rel} (${x.pictures} of ${count(x.pages, "page")}; the text of the others)`,
+                ),
+              ),
+            ),
+          )
+        const typed = c.files.filter((x) => !scans.includes(x))
+        if (typed.length)
           box.append(
             strong("The text of your files"),
             list(
-              c.files.map((x) =>
+              typed.map((x) =>
                 line(
                   x.problem
                     ? `${c.problem ? "" : "Left out: "}${x.rel}. ${x.problem}`
-                    : `${x.rel} (${x.words.toLocaleString()} words)`,
+                    : `${x.rel} (${x.words.toLocaleString()} words)${x.remark ? `. ${x.remark}` : ""}`,
                 ),
               ),
             ),

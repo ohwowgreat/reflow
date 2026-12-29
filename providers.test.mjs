@@ -70,3 +70,36 @@ test("trouble with one page is not fatal", async () => {
   reply = json(400, { type: "error", error: { type: "invalid_request_error", message: "bad" } })
   assert.equal((await failure("REFLOW_TEST_KEY")).fatal, false)
 })
+
+test("pictures reach each kind of provider in its own form", async () => {
+  const seen = []
+  const catcher = createServer(async (req, res) => {
+    let body = ""
+    for await (const c of req) body += c
+    seen.push(JSON.parse(body).messages.at(-1).content)
+    res.statusCode = 400
+    res.setHeader("content-type", "application/json")
+    res.end('{"type":"error","error":{"type":"invalid_request_error","message":"no"}}')
+  }).listen(0, "127.0.0.1")
+  await new Promise((r) => catcher.once("listening", r))
+  const base = `http://127.0.0.1:${catcher.address().port}`
+  const before = process.env.ANTHROPIC_BASE_URL
+  process.env.ANTHROPIC_BASE_URL = base
+  process.env.PICTURE_TEST_KEY = "k"
+  try {
+    for (const kind of ["anthropic", "openai-compatible"])
+      await makeCaller({ kind, model: "m", baseUrl: base, apiKeyEnv: "PICTURE_TEST_KEY" })("s", [
+        { text: "[page 1]" },
+        { jpeg: "QUJD" },
+      ]).catch(() => {})
+  } finally {
+    process.env.ANTHROPIC_BASE_URL = before
+    delete process.env.PICTURE_TEST_KEY
+    catcher.close()
+  }
+  const text = { type: "text", text: "[page 1]" }
+  assert.deepEqual(seen, [
+    [text, { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "QUJD" } }],
+    [text, { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJD" } }],
+  ])
+})

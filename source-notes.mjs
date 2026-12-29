@@ -12,11 +12,8 @@
 //   changed by then it no longer applies. Teacher notes were never sent, so no
 //   suggestion can reach into them.
 
-import { createHash } from "node:crypto"
-import { createReadStream } from "node:fs"
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { pipeline } from "node:stream/promises"
 import {
   BLANK,
   MAX_CHARS,
@@ -37,6 +34,7 @@ import {
 import { appendLog, recordPage, today } from "./course-pages.mjs"
 import { checkPageDates, loadCalendar } from "./date-check.mjs"
 import { NOTES_FOLDER, stripTeacherNotes } from "./filter.mjs"
+import { copyOut, fingerprint } from "./page-pictures.mjs"
 import { UserError } from "./user-error.mjs"
 import { readPage, saveBody, splitFrontmatter } from "./vault-pages.mjs"
 
@@ -80,18 +78,6 @@ async function notesIn(vault, dir) {
   return notes.sort((a, b) => a.updated.localeCompare(b.updated))
 }
 
-const fingerprints = new Map()
-export async function fingerprint(full) {
-  const { size, mtimeMs } = await stat(full)
-  const at = `${full}\n${size}\n${mtimeMs}`
-  if (!fingerprints.has(at)) {
-    const hash = createHash("sha256")
-    await pipeline(createReadStream(full), hash)
-    fingerprints.set(at, hash.digest("hex").slice(0, 16))
-  }
-  return fingerprints.get(at)
-}
-
 // For each raw file that has a note: {note, changed}. `changed` means the file
 // is no longer the one that was read.
 export async function readFiles({ vault, raw, dirs }) {
@@ -124,7 +110,7 @@ export async function notesFor({ vault, dirs, except }) {
 
 // Reads the files and the class's pages, and sends nothing. `sources` are
 // [{rel, full}] under raw/, already confined to it by the caller.
-export async function prepareReading({ cfg, vault, dir, sources }) {
+export async function prepareReading({ cfg, vault, dir, sources, scans }) {
   const course =
     dir === "shared"
       ? { dir: "shared", name: "Shared", overview: null }
@@ -146,11 +132,13 @@ export async function prepareReading({ cfg, vault, dir, sources }) {
   prep.pages = await pagesFor(vault, prep)
   prep.calendar = await loadCalendar(vault, cfg.calendarPage)
 
-  prep.files = await readSources(sources)
+  prep.files = await readSources(sources, scans)
   for (const [i, file] of prep.files.entries()) {
     if (file.problem) continue
     file.sha = await fingerprint(sources[i].full)
-    file.chars = SYSTEM.length + promptFor(prep, file, []).length
+    // What a scan will turn out to say is not known yet: a page is about this.
+    const guess = file.text === undefined ? 3000 * file.pages.length : 0
+    file.chars = SYSTEM.length + promptFor(prep, file, []).length + guess
     if (file.chars > MAX_CHARS) {
       file.problem = "This is too long to read in one go. Split it, or add only the part you need."
       delete file.text
@@ -227,7 +215,7 @@ function promptFor({ course, pages, targets, spelling }, file, pending) {
     pending.length
       ? block("already_suggested", {}, pending.map((c) => `${c.rel}:\n${c.after}`).join("\n\n"))
       : null,
-    block("file", { name: `raw/${file.rel}` }, file.text.trim()),
+    block("file", { name: `raw/${file.rel}` }, (file.text ?? "").trim()),
     course.dir === "shared"
       ? "This file is shared by every class."
       : `This file was added to ${course.name}${course.cohort ? ` (${course.cohort})` : ""}.`,
@@ -348,7 +336,8 @@ const faults = (r) => [
 ]
 
 // Asks once, and once more if there was something to correct.
-export async function writeNote(prep, file, { vault, provider, call, pending = [], onUsage }) {
+export async function writeNote(prep, file, options) {
+  const { vault, provider, call, pending = [], onUsage, scans } = options
   // The same pages the teacher was told about, as they are now: another file
   // may have been read, or a change accepted, since the list was made.
   const now = { ...prep, pages: vault ? await pagesFor(vault, prep) : prep.pages }
@@ -360,12 +349,15 @@ export async function writeNote(prep, file, { vault, provider, call, pending = [
     rows,
     tooLong: "The answer came out too long and was cut off. Try again, or split the file.",
   })
-  const prompt = promptFor(now, file, near)
   const once = async (user) => {
     const text = await ask(SYSTEM, user)
     return { ...readNote(text, now, file, near), text }
   }
   try {
+    if (file.text === undefined) await copyOut(file, { ask, scans })
+    const prompt = promptFor(now, file, near)
+    if (SYSTEM.length + prompt.length > MAX_CHARS)
+      throw new UserError("This is too long to read in one go. Split it into smaller files.")
     let best = await once(prompt)
     if (faults(best).length) {
       const second = await once(
@@ -418,6 +410,12 @@ export function composeNote(prep, file, { title, body, problems }) {
       "",
       `${overview ? `${wikilink(overview.rel, course.name)} · ` : ""}From \`raw/${file.rel}\``,
       "",
+      ...(file.copied
+        ? [
+            "> Read from pictures of the pages. Check names, numbers and dates against the original.",
+            "",
+          ]
+        : []),
       body,
       "",
       ...(problems.length

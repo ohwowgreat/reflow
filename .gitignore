@@ -24,6 +24,10 @@ preview-cache.json
 # committed: they quote pages that are private.
 pending-changes.json
 
+# The words the AI copied out of scans and photos, so each is paid for once.
+# Never committed: they are the teacher's private files, as text.
+scan-text/
+
 # Secrets — SITE_PASSWORD and API keys live in the environment (Vercel / Keychain)
 # and a local .env, never in git.
 .env

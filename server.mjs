@@ -9,8 +9,9 @@
 // Teacher notes already cut, to the same model, after asking; drafting a plan
 // sends the text of the source files the teacher ticked, and the few vault pages
 // listed beside them, to the same model; reading new files sends the same kind of
-// thing, to be made into notes; and "put it online" pushes the finished
-// build to the site host.
+// thing, to be made into notes, and pictures of any pages that are scans or
+// photos, to be copied out; and "put it online" pushes the finished build to the
+// site host.
 //
 // Deliberately framework-free (node:http) and deliberately
 // API-shaped: the UI never touches the filesystem, it calls endpoints. That is
@@ -106,7 +107,7 @@ import {
   stillFits,
   writeNote,
 } from "./source-notes.mjs"
-import { canRead } from "./source-text.mjs"
+import { cannotRead } from "./source-text.mjs"
 import { nextStep } from "./status.mjs"
 import { refusal } from "./request-guard.mjs"
 import { afterRewrite, beforeRewrite, titleOf } from "./student-page.mjs"
@@ -247,7 +248,8 @@ async function materials() {
       name: basename(file),
       size: s.size,
       ext: extname(file).slice(1).toLowerCase(),
-      readable: canRead(file),
+      readable: !cannotRead(file),
+      instead: cannotRead(file),
       note: read.get(rel)?.note ?? null,
       changed: read.get(rel)?.changed ?? false,
       modified: s.mtimeMs,
@@ -397,11 +399,24 @@ const fileSummary = (f) => ({
   rel: f.rel,
   problem: f.problem ?? null,
   words: f.text ? f.text.split(/\s+/).filter(Boolean).length : 0,
+  // Pages that go as pictures, of how many.
+  pictures: f.pictures?.length ?? 0,
+  pages: f.pages?.length ?? 0,
+  remark: f.remark ?? null,
 })
+
+const SCANS = join(HERE, "scan-text")
 
 async function checkDraft(input) {
   const sources = await chosenSources(input)
-  const prep = await prepareDraft({ cfg, vault: VAULT, root: VAULT_ROOT, input, sources })
+  const prep = await prepareDraft({
+    cfg,
+    vault: VAULT,
+    root: VAULT_ROOT,
+    input,
+    sources,
+    scans: SCANS,
+  })
   const problem = prepProblem(prep)
   return {
     checked: problem ? null : keep(checkedDrafts, prep),
@@ -460,11 +475,27 @@ async function keepDraft(id) {
 const checkedReadings = new Map()
 const pendingChanges = changeStore(join(HERE, "pending-changes.json"))
 
+// A page sent as a picture is about 4,200 tokens at the size used.
+function readingCost(file) {
+  const note = costRange(file.chars, [1200, 5000])
+  const n = file.pictures?.length ?? 0
+  if (!note || !n) return note
+  const copy = (words) =>
+    cost(PROVIDER.model, { input: 4200, output: words, cacheRead: 0, cacheWrite: 0 }) * n
+  return { low: note.low + copy(300), high: note.high + copy(1200) }
+}
+
 async function checkReading(input) {
   const sources = await chosenSources(input)
-  const prep = await prepareReading({ cfg, vault: VAULT, dir: input.dir, sources })
-  const good = prep.files.filter((f) => f.text)
-  const costs = good.map((f) => costRange(f.chars, [1200, 5000]))
+  const prep = await prepareReading({
+    cfg,
+    vault: VAULT,
+    dir: input.dir,
+    sources,
+    scans: SCANS,
+  })
+  const good = prep.files.filter((f) => !f.problem)
+  const costs = good.map(readingCost)
   const sum = (k) => costs.reduce((n, c) => n + c[k], 0)
   return {
     checked: good.length ? keep(checkedReadings, prep) : null,
@@ -478,7 +509,7 @@ async function checkReading(input) {
 
 async function readSource({ checked, rel }) {
   const prep = checkedReadings.get(checked)
-  const file = prep?.files.find((f) => f.rel === rel && f.text)
+  const file = prep?.files.find((f) => f.rel === rel && !f.problem)
   if (!file) throw new UserError("That is no longer in memory. Check what will be sent again.", 404)
   if (file.busy) throw new UserError("This file is being read, or has been already.", 409)
   file.busy = true
@@ -487,6 +518,7 @@ async function readSource({ checked, rel }) {
       vault: VAULT,
       provider: PROVIDER,
       pending: await pendingChanges.list(),
+      scans: SCANS,
       onUsage: (rows) => recordUsage(join(HERE, "pilot-usage.jsonl"), PROVIDER, rows, "read"),
     })
     const saved = await inTurn(() =>

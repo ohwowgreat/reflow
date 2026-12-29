@@ -153,7 +153,7 @@ function filename({ course, kind, style, number, semester }, title) {
 
 // Reads everything, sends nothing. `sources` are [{rel, full}] under raw/,
 // already confined to it by the caller.
-export async function prepareDraft({ cfg, vault, root, input, sources }) {
+export async function prepareDraft({ cfg, vault, root, input, sources, scans }) {
   const course = findCourse(cfg, input.dir)
   const kind = input.kind === "unit" ? "unit" : "lesson"
   const style = input.style === "seminar" ? "seminar" : "studio"
@@ -194,7 +194,11 @@ export async function prepareDraft({ cfg, vault, root, input, sources }) {
     if (page?.facts) pages.push(page)
   }
 
-  const files = await readSources(sources)
+  const files = await readSources(sources, scans)
+  // Copying a scan out is a step of its own, with a note to check it by.
+  for (const f of files)
+    if (f.pictures)
+      f.problem = "This is a scan or photo. Use Read new files on it first, then it can go here."
   // Files already read count too, through the notes made of them. One that is
   // ticked is sent itself, so its note would only repeat it.
   const notes = await notesFor({ vault, dirs: [course.dir, "shared"], except: sources })
