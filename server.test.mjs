@@ -478,3 +478,80 @@ test("a question looks only in files already read, and a kept answer stays priva
   await ask()
   assert.doesNotMatch(sent.join(""), /Marmalade/)
 })
+
+test("checking a course sends nothing until asked, and an accepted fix settles it", async (t) => {
+  const REG = "classes/bio/assessments/bio-s1-assessments"
+  const sent = []
+  const model = createServer(async (req, res) => {
+    let body = ""
+    for await (const c of req) body += c
+    const user = JSON.parse(body).messages[1].content
+    sent.push(user)
+    res.setHeader("content-type", "application/json")
+    const row = user.match(/^\| A1 \|.*$/m)?.[0]
+    const content = user.includes(
+      "Changes may be suggested to: classes/bio/assessments/bio-s1-assessments, classes",
+    )
+      ? `<finding kind="missing"><title>Quiz not in the register</title><why>The syllabus sets one.</why><quote path="raw/bio/syllabus.txt">Quiz on Wed 16 September</quote><change page="${REG}"><find>${row}</find><replace>| A1 | Quiz | Wed 2026-09-16 | TBC | TBC | |</replace></change></finding>
+         <finding kind="missing"><title>Late work</title><why>No page says it.</why><quote path="raw/bio/syllabus.txt">Late work loses a mark</quote></finding>`
+      : "<note>\n# Syllabus\n\n## What it is\nA syllabus.\n</note><changes></changes>"
+    res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }))
+  })
+  await new Promise((ready) => model.listen(0, "127.0.0.1", ready))
+  const s = await makeSite({
+    config: {
+      provider: {
+        kind: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${model.address().port}/v1`,
+        model: "x",
+      },
+    },
+  })
+  const app = await startApp(s.site)
+  t.after(async () => {
+    await app.stop()
+    model.close()
+    await rm(s.root, { recursive: true, force: true, maxRetries: 10 })
+  })
+  const dir = "classes/bio"
+  const file = join(s.vaultRoot, "raw", "bio", "syllabus.txt")
+  await writeFile(file, "Quiz on Wed 16 September 2026.\nLate work loses a mark a day.")
+  assert.equal((await app.get(`/api/check?dir=${dir}`)).data.ready, false)
+  assert.equal((await app.post("/api/check/prepare", { dir })).status, 400)
+  assert.equal((await app.get("/api/check?dir=all")).status, 400)
+
+  const note = (await app.post("/api/notes/check", { dir, sources: ["bio/syllabus.txt"] })).data
+  await app.post("/api/notes", { checked: note.checked, rel: "bio/syllabus.txt" })
+  sent.length = 0
+  const ready = (await app.post("/api/check/prepare", { dir })).data
+  assert.deepEqual(
+    ready.files.map((f) => f.rel),
+    ["bio/syllabus.txt"],
+  )
+  assert.equal(sent.length, 0)
+
+  // Two clicks pay once.
+  const both = await Promise.all(
+    [1, 2].map(() => app.post("/api/check", { checked: ready.checked })),
+  )
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 404])
+  assert.equal(sent.length, 1)
+  const now = async () => (await app.get(`/api/check?dir=${dir}`)).data
+  const [quiz, late] = (await now()).findings
+  const { changes } = (await app.get("/api/state")).data
+  assert.deepEqual(
+    changes.map((c) => [c.id, c.from, c.fits]),
+    [[quiz.changeId, "bio/syllabus.txt", true]],
+  )
+
+  assert.equal((await app.post("/api/changes/accept", { id: quiz.changeId })).status, 200)
+  assert.match(await readFile(join(s.wiki, `${REG}.md`), "utf8"), /\| A1 \| Quiz \| Wed 2026-09-16/)
+  assert.deepEqual(
+    (await now()).findings.map((f) => f.title),
+    ["Late work"],
+  )
+  assert.equal((await app.post("/api/check/dismiss", { id: late.id })).status, 200)
+  assert.equal((await app.post("/api/check/dismiss", { id: late.id })).status, 404)
+  const after = await now()
+  assert.deepEqual([after.findings, after.sorted, "settled" in after], [[], 2, false])
+})

@@ -59,14 +59,21 @@ async function textOf({ rel, full }, scans) {
 }
 
 // `files` are [{rel, full, note}], `pages` paths in the vault. Sends nothing.
-// `unopened` lists the files whose words could not be had after all.
-export async function gather({ vault, files, pages, scans }) {
+// `unopened` lists the files whose words could not be had after all. `blanks`
+// leaves the template's blanks on a page as they are, for quoting it to the letter.
+export async function gather({ vault, files, pages, scans, blanks = false }) {
   const docs = []
   const unopened = []
   for (const rel of pages) {
     const page = await vaultPage(vault, rel)
     if (page?.facts)
-      docs.push({ kind: "page", rel, path: rel.replace(/\.md$/, ""), ...page, text: page.facts })
+      docs.push({
+        kind: "page",
+        rel,
+        path: rel.replace(/\.md$/, ""),
+        ...page,
+        text: blanks ? page.text : page.facts,
+      })
   }
   for (let i = 0; i < files.length; i += 4)
     await Promise.all(
@@ -220,7 +227,7 @@ async function choose({ docs, chars }, question, asked, ask) {
 }
 
 // Pieces back into documents, with page marks, and a mark where some is missing.
-function laidOut(pieces) {
+export function laidOut(pieces) {
   const byDoc = new Map()
   for (const p of pieces) byDoc.set(p.doc, [...(byDoc.get(p.doc) ?? []), p])
   return [...byDoc].map(([doc, own]) => {
@@ -340,7 +347,7 @@ const unfound = (r) =>
 const faults = (r) => [...r.problems, ...unfound(r)]
 
 // The teacher's own date, not Greenwich's: "this week" is asked about in the evening too.
-const todayLine = (now) =>
+export const todayLine = (now) =>
   `Today is ${now.toLocaleDateString("en-US", { weekday: "long" })} ${now.toLocaleDateString("en-CA")}.`
 
 // `earlier` is [{question, body}], oldest first. Asks once, and once more if

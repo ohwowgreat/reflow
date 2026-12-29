@@ -24,6 +24,10 @@ preview-cache.json
 # committed: they quote pages that are private.
 pending-changes.json
 
+# What the last check of each course found. Never committed, for the same reason.
+course-checks.json
+course-checks.json.part
+
 # The words the AI copied out of scans and photos, so each is paid for once.
 # Never committed: they are the teacher's private files, as text.
 scan-text/

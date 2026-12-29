@@ -254,7 +254,7 @@ const linksOn = (text) =>
   [...text.matchAll(/\[\[([^\]|#\\]+)/g)].map((m) => m[1].trim().replace(/\.md$/, ""))
 
 // One suggested change, or {reject: why it cannot be used}.
-function readChange(page, text, { targets, pages, given, calendar }) {
+export function readChange(page, text, { targets, pages, given, calendar }) {
   const rel = `${page.trim().replace(/\.md$/, "")}.md`
   const target = targets.includes(rel) && pages.find((p) => p.rel === rel)
   if (!target) return { reject: `"${page}" is not a page you may suggest changes to.` }
@@ -470,13 +470,13 @@ export async function applyChange({ vault, root, change }) {
   const logged = await appendLog(
     vault,
     `Suggestion accepted: ${change.title}`,
-    `${change.why} From \`raw/${change.from}\`. Updated: ${wikilink(change.rel)}.`,
+    `${change.why} ${change.from ? `From \`raw/${change.from}\`` : "From a check of the course"}. Updated: ${wikilink(change.rel)}.`,
   )
   await commitPages({
     root,
     vault,
     rels: [change.rel, ...(logged ? ["log.md"] : [])],
-    message: `update: ${change.title}, from ${basename(change.from)}`,
+    message: `update: ${change.title}, from ${change.from ? basename(change.from) : "a check of the course"}`,
   })
 }
 

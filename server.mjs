@@ -3,7 +3,7 @@
 //
 // A small HTTP server that runs on the teacher's own machine and serves a
 // browser UI. The vault and the teacher's materials stay on this machine: the
-// app reads and writes them here and sends them nowhere. Six things leave:
+// app reads and writes them here and sends them nowhere. Seven things leave:
 // a build sends the pages the teacher approved to the configured model for the
 // student-voice rewrite; previewing the student wording sends that one page,
 // Teacher notes already cut, to the same model, after asking; drafting a plan
@@ -11,7 +11,8 @@
 // listed beside them, to the same model; reading new files sends the same kind of
 // thing, to be made into notes, and pictures of any pages that are scans or
 // photos, to be copied out; asking a question sends it with what files already
-// read that way, and vault pages without their Teacher notes, say about it; and
+// read that way, and vault pages without their Teacher notes, say about it;
+// checking a course for disagreements sends those same files and pages; and
 // "put it online" pushes the finished build to the site host.
 //
 // Deliberately framework-free (node:http) and deliberately
@@ -57,6 +58,13 @@
 //   POST /api/ask               answer a question               {dir, question, after}
 //   POST /api/ask/save          keep an answer, privately       {id}
 //
+//   Check a course for disagreements
+//   GET  /api/check?dir=        what the last check found that still stands, and
+//                               what can be seen without a model
+//   POST /api/check/prepare     say exactly what would be sent   {dir}
+//   POST /api/check             send it, and keep what is found  {checked}
+//   POST /api/check/dismiss     "not a problem"                  {id}
+//
 //   Draft a plan
 //   GET  /api/draft/options?dir=    the course's style and next free numbers
 //   POST /api/draft/check       read the chosen files here and say exactly what
@@ -91,6 +99,7 @@ import { CONFIG_PATH, loadConfig } from "./config.mjs"
 import { addSourceFile, createCourse, trashCourse } from "./course-workspace.mjs"
 import { ANSWERS_FOLDER, isPublished, isPrivateNote, stripTeacherNotes } from "./filter.mjs"
 import { answer, gather, saveAnswer, SEND } from "./ask.mjs"
+import { brokenLinks, checkStore, prepareCheck, runCheck, stillStands } from "./course-check.mjs"
 import { loadCalendar, checkPageDates } from "./date-check.mjs"
 import { leakProblems, recordUsage, reframeAll } from "./reframe.mjs"
 import { ProviderError } from "./providers.mjs"
@@ -559,7 +568,7 @@ async function readSource({ checked, rel }) {
 
 const givenAnswers = new Map()
 
-async function askScope(dir) {
+async function askScope(dir, { blanks } = {}) {
   const course = cfg.courses.find((c) => c.dir === dir)
   if (!course && !["shared", "all"].includes(dir))
     throw new UserError("Choose which course to ask about.")
@@ -577,7 +586,9 @@ async function askScope(dir) {
         : "what their courses share",
     calendar,
     unread: files.filter((f) => !known.includes(f)).map((f) => f.rel),
+    pages,
     material: await gather({
+      blanks,
       vault: VAULT,
       scans: SCANS,
       files: known.map((f) => ({ rel: f.rel, full: join(RAW, f.rel), note: f.note })),
@@ -637,6 +648,114 @@ async function keepAnswer(id) {
   return given.saved
 }
 
+// ── Checking a course ───────────────────────────────────────────────────────
+// Looks in what a question looks in, on the same terms. It sends far more at
+// once, so unlike a question it says what and how much before it does.
+
+const checkedCourses = new Map()
+const courseChecks = checkStore(join(HERE, "course-checks.json"))
+
+const checkScope = (dir) => {
+  if (dir === "all") throw new UserError("Choose one course to check.")
+  return askScope(dir, { blanks: true })
+}
+
+async function courseCheck(dir) {
+  const { material, unread, pages } = await checkScope(dir)
+  const { findings, settled: _, ...last } = await courseChecks.get(dir)
+  const standing = findings.filter((f) => stillStands(f, material.docs))
+  const mine = pages.filter((p) => material.docs.some((d) => d.rel === p.rel))
+  return {
+    ...last,
+    findings: standing,
+    sorted: (last.total ?? 0) - standing.length,
+    unread: [...unread, ...material.unopened],
+    ready: material.docs.some((d) => d.kind === "file"),
+    local: [
+      ...mine.flatMap((p) =>
+        p.dateIssues.map((t) => ({
+          rel: p.rel,
+          title: p.title,
+          text: t.replace(/^date check: \S+ — /, ""),
+        })),
+      ),
+      ...brokenLinks(
+        material.docs.filter((d) => d.kind === "page"),
+        pages.map((p) => p.rel),
+      ),
+    ],
+  }
+}
+
+async function prepareCourseCheck(dir) {
+  const { material, about, calendar, pages } = await checkScope(dir)
+  if (!material.docs.some((d) => d.kind === "file"))
+    throw new UserError("Have your AI read a file first, so there is something to compare.")
+  const kinds = (...wanted) => pages.filter((p) => wanted.includes(p.kind)).map((p) => p.rel)
+  const prep = prepareCheck({
+    docs: material.docs,
+    core: [cfg.calendarPage, ...kinds("overview", "assessment", "unit")],
+    // Only this course's own pages: a shared page is not one course's to change.
+    targets: material.docs
+      .map((d) => d.rel)
+      .filter((rel) => dir !== "shared" && rel.startsWith(`${dir}/`)),
+  })
+  const costs = prep.chars.map((n) => costRange(n, [500, 4000]))
+  const sum = (k) => costs.reduce((n, c) => n + c[k], 0)
+  return {
+    checked: keep(checkedCourses, { dir, prep, about, calendar }),
+    to: modelName(),
+    files: prep.docs.filter((d) => d.kind === "file").map(fileSummary),
+    pages: prep.docs.filter((d) => d.kind === "page").map((d) => ({ rel: d.rel, title: d.title })),
+    prior: prep.prior,
+    cost: costs.every(Boolean) ? { low: sum("low"), high: sum("high") } : null,
+  }
+}
+
+async function checkCourse(checked) {
+  const ready = checkedCourses.get(checked)
+  if (!ready)
+    throw new UserError("That is no longer in memory. Check what will be sent again.", 404)
+  checkedCourses.delete(checked) // a second click must not pay twice
+  const { dir, prep, about, calendar } = ready
+  const before = await courseChecks.get(dir)
+  const old = new Set(before.findings.map((f) => f.changeId).filter(Boolean))
+  const { findings, ...rest } = await runCheck(prep, {
+    about,
+    calendar,
+    settled: before.settled,
+    pending: (await pendingChanges.list()).filter((c) => !old.has(c.id)),
+    spelling: cfg.site.spelling,
+    provider: PROVIDER,
+    onUsage: (rows) => recordUsage(join(HERE, "pilot-usage.jsonl"), PROVIDER, rows, "check"),
+  })
+  // The new list takes the place of the old one, its suggested fixes included.
+  for (const id of old) await pendingChanges.remove(id)
+  const changes = []
+  const kept = findings.map(({ change, ...f }) => {
+    if (!change) return f
+    const id = randomUUID()
+    changes.push({
+      ...change,
+      id,
+      dir,
+      title: prep.docs.find((d) => d.rel === change.rel)?.title ?? change.rel,
+      from: f.quotes.find((q) => q.kind === "file")?.rel ?? null,
+    })
+    return { ...f, changeId: id }
+  })
+  await pendingChanges.add(changes)
+  await courseChecks.save(dir, { ...rest, total: kept.length, findings: kept })
+  return { found: kept.length }
+}
+
+async function dismissFinding(id) {
+  const finding = await courseChecks.dismiss(id)
+  if (!finding) throw new UserError("That has already been dealt with.", 404)
+  if (finding.changeId) await pendingChanges.remove(finding.changeId)
+  return { dismissed: true }
+}
+
 async function waitingChanges() {
   const all = await pendingChanges.list()
   return Promise.all(all.map(async (c) => ({ ...c, fits: await stillFits(VAULT, c) })))
@@ -650,6 +769,7 @@ const acceptChange = (id) =>
     safeVaultPath(change.rel)
     await applyChange({ vault: VAULT, root: VAULT_ROOT, change })
     await pendingChanges.remove(id)
+    await courseChecks.fixed(id)
     return { rel: change.rel }
   })
 
@@ -789,10 +909,11 @@ const server = createServer(async (req, res) => {
     }
 
     // The UI imports the same modules the tests do. Confined to this repo's own
-    // .mjs files: no directory traversal, no serving the teacher's vault.
+    // .mjs files, here or in ui/: no directory traversal, no serving the
+    // teacher's vault.
     if (path.endsWith(".mjs")) {
       const name = basename(path)
-      const full = join(HERE, name)
+      const full = join(HERE, path.startsWith("/ui/") ? "ui" : "", name)
       if (!(await exists(full))) return json(res, 404, { error: "not found" })
       res.writeHead(200, {
         "content-type": "text/javascript; charset=utf-8",
@@ -866,6 +987,18 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "POST" && path === "/api/notes")
       return json(res, 201, await readSource(await readBody(req)))
+
+    if (path === "/api/check" && req.method === "GET")
+      return json(res, 200, await courseCheck(url.searchParams.get("dir")))
+
+    if (req.method === "POST" && path === "/api/check/prepare")
+      return json(res, 200, await prepareCourseCheck((await readBody(req)).dir))
+
+    if (req.method === "POST" && path === "/api/check")
+      return json(res, 200, await checkCourse((await readBody(req)).checked))
+
+    if (req.method === "POST" && path === "/api/check/dismiss")
+      return json(res, 200, await dismissFinding((await readBody(req)).id))
 
     if (path === "/api/ask/options")
       return json(res, 200, await askOptions(url.searchParams.get("dir")))
