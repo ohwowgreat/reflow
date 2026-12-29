@@ -26,9 +26,11 @@ Before doing anything in this folder, read this file all the way through. It tel
 Each course has two workspaces:
 
 - `raw/<code>/` — immutable syllabi, schedules, readings, briefs, prior plans, transcripts. Intake folders: `resources/`, `transcripts/`, `prior-plans/`.
-- `wiki/classes/<code>/` — editable course overview, `unit-plans/`, `lesson-plans/`, `assessments/`, `source-notes/`.
+- `wiki/classes/<code>/` — editable course overview, `unit-plans/`, `lesson-plans/`, `assessments/`, `source-notes/`, `saved-answers/`.
 
 `source-notes/` holds one private note per file in `raw/<code>/`, written when the teacher has the app read it. Read the note before the file, and reuse it rather than writing a second. Never put `publish: public` on one: the publish engine ignores it there, because a note may describe a test.
+
+`saved-answers/` (in a class, or in `wiki/shared/`) holds answers the teacher chose to keep after asking the app a question. They are as private as notes, and were right on the day they were written: answer from the pages and files, not from an earlier answer.
 
 `prior-plans/` holds older plans from previous years. They are **reference, not authority**: mine them for structure, activities, sequencing, and timings, but never let their dates or schedules override the current calendar. Credit them in a new plan's `sources:` when you borrow.
 
@@ -171,7 +173,7 @@ A substantive source typically touches 10–15 pages. That is normal; do not cut
 1. Read `wiki/index.md` first. Always.
 2. Read the relevant pages; follow wikilinks.
 3. Synthesize, citing the wiki pages used.
-4. If the answer is novel, offer to file it back as an analysis page.
+4. If the answer is novel, offer to file it back as a page in `saved-answers/`, never published.
 5. If the wiki lacks the knowledge, say so — do not hallucinate; suggest what source would fill the gap.
 
 ## Workflow: Lint

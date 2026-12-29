@@ -62,6 +62,10 @@ npm run doctor # check the whole install, in plain language
 
   Leave out files that name students.
 
+- **Ask your files** — ask a question in your own words, about one course or all of them, and get a short answer with its sources. Under each answer is the passage it rests on, with the file and page. The app looks for those words in the file itself, and says so if they are not there; dates that were in nothing it was given are pointed out too. You can ask follow-ups, and **Save this answer** keeps it as a private page under `saved-answers/`, which can never be published.
+
+  It looks in the files your AI has already read, and in your planning pages without their Teacher notes. A file you have not had read, or that has changed since, is left out and listed. So there is no list to confirm before each question: the screen always shows what is looked in, where it goes and roughly what a question costs. When a course has more than fits in one request (about 120,000 characters), your AI first picks from a list of what there is, only the best-matching parts are sent, and the answer says so. In that case something can be missed, so asking about one course works better than asking about all.
+
 - **Draft a plan** — on any course, your AI writes a first version of one unit or lesson plan from your own files. It works in three steps, and you can stop at each:
   1. Say what the plan covers, tick the files to build it from (a scan or photo has to be read first), and give the first date if you know it. For a unit, choose the days the course meets and the app works out the session dates itself, skipping holidays and stopping at the end of term.
   2. **Check what will be sent** reads the files on your computer and lists exactly what would go to your AI provider: the text of those files, and the calendar, course overview, assessment register, neighbouring plan and notes on your other files from your vault, without their Teacher notes. It also estimates the cost. Nothing is sent until you press **Send and write the draft**.

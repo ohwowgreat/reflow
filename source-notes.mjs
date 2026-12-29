@@ -12,11 +12,12 @@
 //   changed by then it no longer applies. Teacher notes were never sent, so no
 //   suggestion can reach into them.
 
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import {
   BLANK,
   MAX_CHARS,
+  addPage,
   asker,
   block,
   calendarFacts,
@@ -427,19 +428,7 @@ export function composeNote(prep, file, { title, body, problems }) {
 
 export async function saveNote({ vault, root, prep, file, reply }) {
   const page = composeNote(prep, file, reply)
-  await mkdir(join(vault, prep.course.dir, NOTES_FOLDER), { recursive: true })
-  let rel
-  // A name that is taken gets a number. An earlier note is never written over:
-  // the teacher may have added to it.
-  for (let n = 1; !rel; n++) {
-    const tryRel = `${page.stem}${n > 1 ? `-${n}` : ""}.md`
-    await writeFile(join(vault, tryRel), page.text, { flag: "wx" }).then(
-      () => (rel = tryRel),
-      (err) => {
-        if (err.code !== "EEXIST") throw err
-      },
-    )
-  }
+  const rel = await addPage(vault, page.stem, page.text)
   const missed = await recordPage({
     wiki: vault,
     dir: prep.course.dir,

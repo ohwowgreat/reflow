@@ -758,6 +758,7 @@
         folder:
           '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
         send: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+        ask: '<path d="M21 12a8 8 0 0 1-8 8H4l2.2-2.9A8 8 0 1 1 21 12z"/><path d="M9 10h7M9 14h4"/>',
         cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
         sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
         moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
@@ -798,6 +799,7 @@
         assessment: "Assessments",
         shared: "Shared",
         source: "Notes on your files",
+        answer: "Answers you saved",
         other: "Other pages",
       }
 
@@ -813,6 +815,8 @@
       const plans = new Map()
       // Files being read, by course, for the same reason.
       const reads = new Map()
+      // Questions and their answers, by course, or "all".
+      const asks = new Map()
       window.addEventListener("beforeunload", (e) => {
         if ([...reads.values()].some((d) => d.busy === "reading")) e.preventDefault()
         if (drafts.size || [...plans.values()].some((d) => d.busy === "writing" || d.result))
@@ -1097,6 +1101,7 @@
         side.append(
           el("div", { className: "side-group eyebrow", textContent: "Workspace" }),
           item("Dashboard", icon("dash"), { name: "dashboard" }),
+          item("Ask", icon("ask"), { name: "ask", dir: "all" }),
           item("Files", icon("folder"), { name: "materials" }),
           item("Publish", icon("send"), { name: "publish" }),
           el("div", { className: "side-group eyebrow", style: "display:flex;align-items:center" }, [
@@ -1127,7 +1132,10 @@
             }),
           )
           // Active course items tint with their own hue, not the global accent.
-          if (same(view, target) || (["draft", "read"].includes(view.name) && view.dir === c.dir)) {
+          if (
+            same(view, target) ||
+            (["draft", "read", "ask"].includes(view.name) && view.dir === c.dir)
+          ) {
             b.classList.remove("active")
             b.style.background = hue + "18"
             b.style.color = hue
@@ -1139,12 +1147,16 @@
         $("#tabbar").replaceChildren(
           ...[
             ["Dashboard", "dash", "dashboard"],
+            ["Ask", "ask", "ask"],
             ["Files", "folder", "materials"],
             ["Publish", "send", "publish"],
           ].map(([label, ic, name]) =>
             el(
               "button",
-              { className: view.name === name ? "on" : "", onclick: () => nav({ name }) },
+              {
+                className: view.name === name ? "on" : "",
+                onclick: () => nav(name === "ask" ? { name, dir: "all" } : { name }),
+              },
               [icon(ic, 20), el("span", { textContent: label })],
             ),
           ),
@@ -1178,6 +1190,7 @@
         else if (view.name === "course") renderCourse(m, view.dir)
         else if (view.name === "draft") renderDraft(m, view.dir)
         else if (view.name === "read") renderRead(m, view.dir)
+        else if (view.name === "ask") renderAsk(m, view.dir)
         else if (view.name === "materials") renderMaterials(m)
         else renderPublish(m)
       }
@@ -1218,8 +1231,10 @@
             style: `width:${total ? Math.round((live / total) * 100) : 0}%;background:${color}`,
           }),
         ])
+      // Notes on files and saved answers: never published, so never left to publish.
+      const forYou = (p) => p.kind === "source" || p.kind === "answer"
       const pageChips = (p) => [
-        p.kind === "source"
+        forYou(p)
           ? el("span", { className: "chip neutral", textContent: "Only for you" })
           : p.approved
             ? el("span", { className: "chip ok", textContent: "Live" })
@@ -1235,7 +1250,7 @@
       // ── Dashboard ──
       async function renderDashboard(m) {
         m.replaceChildren()
-        const pages = reviewable().filter((p) => p.kind !== "source")
+        const pages = reviewable().filter((p) => !forYou(p))
         const live = pages.filter((p) => p.approved).length
         const count = (k) => pages.filter((p) => p.kind === k).length
 
@@ -1467,8 +1482,7 @@
         const hue = colorOf(dir)
         const ps = pagesOf(dir)
         const live = ps.filter((p) => p.approved).length
-        // Notes on files can never be published, so they are not left to publish.
-        const forStudents = ps.filter((p) => p.kind !== "source").length
+        const forStudents = ps.filter((p) => !forYou(p)).length
 
         m.append(
           el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" }, [
@@ -1483,12 +1497,24 @@
                   textContent: c.cohort,
                 })
               : null,
+            el(
+              "button",
+              {
+                className: "btn ghost press",
+                style: "margin-left:auto;padding:6px 12px",
+                onclick: () => nav({ name: "ask", dir }),
+              },
+              [
+                icon("ask", 13),
+                el("span", { style: "margin-left:6px", textContent: "Ask your files" }),
+              ],
+            ),
             dir !== "shared"
               ? el(
                   "button",
                   {
                     className: "btn press",
-                    style: "margin-left:auto;padding:6px 12px",
+                    style: "padding:6px 12px",
                     onclick: () => nav({ name: "draft", dir }),
                   },
                   [
@@ -1562,6 +1588,7 @@
           "shared",
           "other",
           "source",
+          "answer",
         ]) {
           const group = ps.filter((p) => p.kind === kind)
           if (!group.length) continue
@@ -1935,6 +1962,310 @@
         if (d.error) out.append(errorLine(d.error))
       }
 
+      // ── Asking ──
+      function renderAsk(m, dir) {
+        const course = dir === "shared" ? SHARED : S.data.courses.find((c) => c.dir === dir)
+        if (!course && dir !== "all") return nav({ name: "dashboard" })
+        if (!asks.has(dir)) asks.set(dir, { text: "", turns: [] })
+        const d = asks.get(dir)
+        const again = () => view.name === "ask" && view.dir === dir && renderAsk(m, dir)
+        const text = (t, className = "help", style = "margin:0") =>
+          el("p", { className, style, textContent: t })
+
+        // What there is to look in, read again whenever the vault has changed.
+        if (d.for !== S.data) {
+          d.for = S.data
+          d.scope = d.scopeError = null
+          api("/api/ask/options?dir=" + encodeURIComponent(dir))
+            .then((scope) => (d.scope = scope))
+            .catch((e) => (d.scopeError = e.message))
+            .finally(again)
+        }
+
+        const pick = el(
+          "select",
+          { className: "input", style: "width:auto", disabled: Boolean(d.busy) },
+          [
+            el("option", { value: "all", textContent: "All courses" }),
+            ...S.data.courses.map((c) => el("option", { value: c.dir, textContent: c.name })),
+            el("option", { value: "shared", textContent: "Shared only" }),
+          ],
+        )
+        pick.value = dir
+        pick.setAttribute("aria-label", "Where to look")
+        pick.onchange = () => {
+          // A question typed before choosing where to look goes along.
+          if (d.text.trim() && !asks.get(pick.value)?.text) {
+            asks.set(pick.value, { turns: [], ...asks.get(pick.value), text: d.text })
+            d.text = ""
+          }
+          nav({ name: "ask", dir: pick.value })
+        }
+        m.replaceChildren(
+          course
+            ? el(
+                "button",
+                {
+                  className: "btn ghost press",
+                  style: "padding:4px 10px;margin-bottom:10px",
+                  onclick: () => nav({ name: "course", dir }),
+                },
+                [`← ${course.name}`],
+              )
+            : "",
+          el("div", { style: "display:flex;align-items:center;gap:12px;flex-wrap:wrap" }, [
+            el("h1", {
+              className: "pg",
+              style: "margin:0;flex:1;min-width:180px",
+              textContent: "Ask your files",
+            }),
+            pick,
+          ]),
+          text(
+            "Ask anything about your files and planning pages. The answer shows where it found each thing.",
+            "sub",
+            "margin-top:2px",
+          ),
+        )
+        const out = el("div", { style: "max-width:720px" })
+        m.append(out)
+        d.turns.forEach((t, i) => out.append(askTurn(t, i, dir, again)))
+
+        const c = d.scope
+        const empty = c && !c.files.length && !c.pages.length
+        const box = el("textarea", {
+          className: "input",
+          rows: 2,
+          value: d.text,
+          maxLength: 2000,
+          style: "resize:vertical;font-family:inherit",
+          placeholder: d.turns.length
+            ? "Ask a follow-up"
+            : "e.g. When is the first quiz, and what does it cover?",
+        })
+        box.setAttribute("aria-label", "Your question")
+        const go = el("button", { className: "btn press" })
+        setLabel(go, d.busy ? "Looking… this can take a minute" : "Ask")
+        const able = () => (go.disabled = Boolean(d.busy) || !c || empty || !box.value.trim())
+        box.oninput = () => {
+          d.text = box.value
+          able()
+        }
+        box.onkeydown = (e) => {
+          if (e.key !== "Enter" || e.shiftKey || e.isComposing) return
+          e.preventDefault()
+          if (!go.disabled) go.click()
+        }
+        able()
+        go.onclick = async () => {
+          const question = d.text.trim()
+          d.busy = true
+          d.error = null
+          again()
+          try {
+            d.turns.push(await post("/api/ask", { dir, question, after: d.turns.at(-1)?.id }))
+            d.text = ""
+          } catch (e) {
+            d.error = e.message
+            // The app was restarted, so it no longer knows what came before.
+            if (e.status === 404) d.turns = []
+          }
+          d.busy = false
+          again()
+        }
+        out.append(
+          el("div", { style: d.turns.length ? "margin-top:20px" : "" }, [
+            box,
+            el("div", { style: "display:flex;gap:8px;margin-top:8px;flex-wrap:wrap" }, [
+              go,
+              d.turns.length
+                ? el("button", {
+                    className: "btn ghost press",
+                    textContent: "Start over",
+                    disabled: Boolean(d.busy),
+                    onclick: () => {
+                      d.turns = []
+                      d.error = null
+                      again()
+                    },
+                  })
+                : null,
+            ]),
+          ]),
+        )
+        if (d.error) out.append(errorLine(d.error))
+
+        // What a question looks in and where that goes, always in view.
+        const about = el("div", { className: "card", style: "margin-top:16px" })
+        out.append(about)
+        if (d.scopeError) about.append(errorLine(d.scopeError))
+        else if (!c) about.append(text("Opening your files…"))
+        else {
+          const items = (list) =>
+            el(
+              "ul",
+              { style: "margin:4px 0 8px;padding-left:18px;font-size:12px" },
+              list.map((t) => el("li", { textContent: t, style: "word-break:break-word" })),
+            )
+          const looks = [
+            c.files.length ? count(c.files.length, "file") : null,
+            c.pages.length ? count(c.pages.length, "planning page") : null,
+          ].filter(Boolean)
+          about.append(
+            text(
+              empty
+                ? "There is nothing to look in yet. Add a file to a course and read it first."
+                : `Looks in ${looks.join(" and ")}. Your question goes to ${c.to}, with their text or the parts that matter most. Teacher notes are never sent.${c.cost ? ` Usually ${usd(c.cost.low)} to ${usd(c.cost.high)} a question.` : ""}`,
+            ),
+          )
+          if (!empty) {
+            const more = el("details", { style: "margin-top:6px", open: Boolean(d.listed) }, [
+              el("summary", { className: "help", textContent: "See the list" }),
+              items([...c.files, ...c.pages]),
+            ])
+            more.ontoggle = () => (d.listed = more.open)
+            about.append(more)
+          }
+          if (c.unread.length) {
+            about.append(
+              text(
+                `Not looked in: ${count(c.unread.length, "file")} your AI has not read yet, or that changed since. Read new files first.`,
+                "help",
+                "margin:8px 0 0",
+              ),
+              items(c.unread),
+            )
+            if (course)
+              about.append(
+                el("button", {
+                  className: "btn ghost press",
+                  textContent: "Go to the files",
+                  onclick: () => nav({ name: "course", dir }),
+                }),
+              )
+          }
+        }
+      }
+
+      function askTurn(t, i, dir, again) {
+        const link = (s) => {
+          const name = `${s.title}${s.at ? `, ${s.at}` : ""}`
+          const style = "font-weight:500;color:var(--accent);text-align:left;word-break:break-word"
+          if (s.kind === "file")
+            return el("a", {
+              href: "/api/material?rel=" + encodeURIComponent(s.rel),
+              title: "Download this file",
+              style,
+              textContent: name,
+            })
+          if (s.kind === "page")
+            return el("button", {
+              style: `${style};background:none;border:0;padding:0;font-size:inherit;font-family:inherit;cursor:pointer`,
+              title: "Open this page",
+              textContent: name,
+              onclick: () => {
+                open.add(s.rel)
+                const page = S.data.pages.find((p) => p.rel === s.rel)
+                nav({ name: "course", dir: page?.course ?? "shared" })
+              },
+            })
+          return el("span", { textContent: name })
+        }
+        const save = el("button", {
+          className: "btn ghost press",
+          disabled: Boolean(t.saving || t.saved),
+        })
+        setLabel(save, t.saved ? "Saved" : t.saving ? "Saving…" : "Save this answer")
+        save.onclick = async () => {
+          t.saving = true
+          t.error = null
+          again()
+          try {
+            t.saved = await post("/api/ask/save", { id: t.id })
+            tellMissed(t.saved.missed, "The answer was saved.")
+            t.saving = false
+            await refresh()
+          } catch (e) {
+            t.error = e.message
+            t.saving = false
+            again()
+          }
+        }
+        return el("div", { style: i ? "margin-top:24px" : "" }, [
+          el("p", {
+            style: "margin:0 0 8px;font-weight:600;white-space:pre-wrap;word-break:break-word",
+            textContent: t.question,
+          }),
+          // Built by the server from a syntax tree with raw HTML off.
+          el("div", { className: "paper", style: "max-height:none", innerHTML: t.html }),
+          t.problems.length
+            ? el("div", { style: "margin-top:8px" }, [
+                el("span", { className: "chip warn", textContent: "Check these" }),
+                el(
+                  "ul",
+                  { style: "margin:4px 0 0;padding-left:18px;font-size:12px" },
+                  t.problems.map((x) => el("li", { textContent: x })),
+                ),
+              ])
+            : null,
+          t.sources.length
+            ? el("div", { style: "margin-top:10px" }, [
+                el("p", {
+                  className: "eyebrow",
+                  style: "margin:0 0 4px",
+                  textContent: "Where it says so",
+                }),
+                ...t.sources.map((s) =>
+                  el("div", { style: "display:flex;gap:8px;margin:0 0 8px;font-size:12px" }, [
+                    el("span", { className: "help", textContent: `[${s.n}]` }),
+                    el("div", { style: "min-width:0" }, [
+                      link(s),
+                      el("p", {
+                        style: "margin:1px 0 0;color:var(--text-secondary);word-break:break-word",
+                        textContent: `“${s.quote}”`,
+                      }),
+                      s.found
+                        ? null
+                        : el("span", {
+                            className: "chip warn",
+                            textContent: "These words were not found there, so check it yourself",
+                          }),
+                    ]),
+                  ]),
+                ),
+              ])
+            : el("p", {
+                className: "help",
+                style: "margin:8px 0 0",
+                textContent: "This answer points to nothing in your files.",
+              }),
+          t.whole
+            ? null
+            : el("p", {
+                className: "help",
+                style: "margin:0 0 8px",
+                textContent: `There was too much to send all of it. This comes from parts of: ${t.looked.join(", ")}.`,
+              }),
+          el(
+            "div",
+            {
+              style: "display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap",
+            },
+            [
+              save,
+              el("span", {
+                className: "help",
+                style: "margin:0",
+                textContent: t.saved
+                  ? `Under "Answers you saved" in ${dir === "all" || dir === "shared" ? "Shared" : "this course"}. Only for you.`
+                  : "",
+              }),
+            ],
+          ),
+          t.error ? errorLine(t.error) : null,
+        ])
+      }
+
       // ── Drafting a plan ──
       const WEEK = [
         [1, "Mon"],
@@ -2263,6 +2594,7 @@
       }
 
       // What will leave this computer, before it does.
+      const usd = (n) => (n < 0.01 ? "$0.01" : `$${n.toFixed(2)}`)
       function sendSummary(c, { busy, label, send }) {
         const line = (t) => el("li", { textContent: t })
         const list = (kids) =>
@@ -2327,7 +2659,6 @@
           box.append(errorLine(c.problem))
           return box
         }
-        const usd = (n) => (n < 0.01 ? "$0.01" : `$${n.toFixed(2)}`)
         if (c.cost)
           box.append(
             el("p", {
@@ -2548,7 +2879,7 @@
           )
         }
 
-        const forTeacher = p.kind === "source"
+        const forTeacher = forYou(p)
         const pub = el("button", { className: (p.approved ? "btn danger" : "btn") + " press" })
         setLabel(pub, p.approved ? "Remove from site" : "Publish to students")
         pub.onclick = async () => {
@@ -2629,7 +2960,9 @@
             out.push(
               label(
                 forTeacher
-                  ? "Your AI's note on this file"
+                  ? p.kind === "answer"
+                    ? "An answer from your AI"
+                    : "Your AI's note on this file"
                   : d.rewrites
                     ? "Before the student rewrite"
                     : "What students read",
@@ -2639,7 +2972,9 @@
             out.push(
               note(
                 forTeacher
-                  ? "Only for you. Notes on your files cannot be published."
+                  ? p.kind === "answer"
+                    ? "Only for you. Saved answers cannot be published."
+                    : "Only for you. Notes on your files cannot be published."
                   : d.rewrites
                     ? "This is everything on the page that students can see. Building rewrites it in a student voice, so the wording will change; the dates will not."
                     : "This page is set to publish as written, without a rewrite.",

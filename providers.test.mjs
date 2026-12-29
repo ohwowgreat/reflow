@@ -92,6 +92,12 @@ test("pictures reach each kind of provider in its own form", async () => {
         { text: "[page 1]" },
         { jpeg: "QUJD" },
       ]).catch(() => {})
+    // Without a picture: Claude is asked to remember it, others get plain text.
+    for (const kind of ["anthropic", "openai-compatible"])
+      await makeCaller({ kind, model: "m", baseUrl: base, apiKeyEnv: "PICTURE_TEST_KEY" })("s", [
+        { text: "long", keep: true },
+        { text: "short" },
+      ]).catch(() => {})
   } finally {
     process.env.ANTHROPIC_BASE_URL = before
     delete process.env.PICTURE_TEST_KEY
@@ -101,5 +107,10 @@ test("pictures reach each kind of provider in its own form", async () => {
   assert.deepEqual(seen, [
     [text, { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "QUJD" } }],
     [text, { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJD" } }],
+    [
+      { type: "text", text: "long", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "short" },
+    ],
+    "long\n\nshort",
   ])
 })

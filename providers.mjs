@@ -7,7 +7,8 @@
 // one config surface for all of them.
 //
 // `user` is text, or a list of {text} and {jpeg} parts (base64) for a model that
-// can look at pictures.
+// can look at pictures. A text part marked `keep` is one that will be sent again
+// soon: Claude then remembers it for a few minutes and charges a fraction for it.
 //
 // Errors are classified, not swallowed: a ProviderError with fatal=true means
 // every remaining page would fail the same way (bad credentials, unreachable
@@ -39,10 +40,22 @@ const openaiPicture = (data) => ({
   type: "image_url",
   image_url: { url: `data:image/jpeg;base64,${data}` },
 })
-const parts = (user, picture) =>
+const claudeText = (p) => ({
+  type: "text",
+  text: p.text,
+  ...(p.keep ? { cache_control: { type: "ephemeral" } } : {}),
+})
+const claudeParts = (user) =>
   typeof user === "string"
     ? user
-    : user.map((p) => (p.jpeg ? picture(p.jpeg) : { type: "text", text: p.text }))
+    : user.map((p) => (p.jpeg ? claudePicture(p.jpeg) : claudeText(p)))
+// Many local servers take only plain text, so a list is used for pictures alone.
+const openaiParts = (user) =>
+  typeof user === "string"
+    ? user
+    : user.some((p) => p.jpeg)
+      ? user.map((p) => (p.jpeg ? openaiPicture(p.jpeg) : { type: "text", text: p.text }))
+      : user.map((p) => p.text).join("\n\n")
 
 export function makeCaller(provider) {
   if (provider.kind === "anthropic") return anthropicCaller(provider)
@@ -78,7 +91,7 @@ function anthropicCaller(provider) {
           model: provider.model,
           max_tokens: provider.maxTokens ?? 32000,
           system,
-          messages: [{ role: "user", content: parts(user, claudePicture) }],
+          messages: [{ role: "user", content: claudeParts(user) }],
         })
         .finalMessage()
     } catch (err) {
@@ -145,7 +158,7 @@ function openaiCaller(provider) {
           max_tokens: provider.maxTokens ?? 16000,
           messages: [
             { role: "system", content: system },
-            { role: "user", content: parts(user, openaiPicture) },
+            { role: "user", content: openaiParts(user) },
           ],
         }),
       })

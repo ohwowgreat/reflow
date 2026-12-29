@@ -3,15 +3,16 @@
 //
 // A small HTTP server that runs on the teacher's own machine and serves a
 // browser UI. The vault and the teacher's materials stay on this machine: the
-// app reads and writes them here and sends them nowhere. Five things leave:
+// app reads and writes them here and sends them nowhere. Six things leave:
 // a build sends the pages the teacher approved to the configured model for the
 // student-voice rewrite; previewing the student wording sends that one page,
 // Teacher notes already cut, to the same model, after asking; drafting a plan
 // sends the text of the source files the teacher ticked, and the few vault pages
 // listed beside them, to the same model; reading new files sends the same kind of
 // thing, to be made into notes, and pictures of any pages that are scans or
-// photos, to be copied out; and "put it online" pushes the finished build to the
-// site host.
+// photos, to be copied out; asking a question sends it with what files already
+// read that way, and vault pages without their Teacher notes, say about it; and
+// "put it online" pushes the finished build to the site host.
 //
 // Deliberately framework-free (node:http) and deliberately
 // API-shaped: the UI never touches the filesystem, it calls endpoints. That is
@@ -50,6 +51,12 @@
 //   POST /api/changes/accept    make one suggested change       {id}
 //   POST /api/changes/skip      drop it                         {id}
 //
+//   Ask your files
+//   GET  /api/ask/options?dir=  what a question would look in; sends nothing.
+//                               `dir` is a course, "shared" or "all"
+//   POST /api/ask               answer a question               {dir, question, after}
+//   POST /api/ask/save          keep an answer, privately       {id}
+//
 //   Draft a plan
 //   GET  /api/draft/options?dir=    the course's style and next free numbers
 //   POST /api/draft/check       read the chosen files here and say exactly what
@@ -82,7 +89,8 @@ import { spawn, execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { CONFIG_PATH, loadConfig } from "./config.mjs"
 import { addSourceFile, createCourse, trashCourse } from "./course-workspace.mjs"
-import { isPublished, isSourceNote, stripTeacherNotes } from "./filter.mjs"
+import { ANSWERS_FOLDER, isPublished, isPrivateNote, stripTeacherNotes } from "./filter.mjs"
+import { answer, gather, saveAnswer, SEND } from "./ask.mjs"
 import { loadCalendar, checkPageDates } from "./date-check.mjs"
 import { leakProblems, recordUsage, reframeAll } from "./reframe.mjs"
 import { ProviderError } from "./providers.mjs"
@@ -181,7 +189,8 @@ async function walk(dir) {
 // in the review queue looking like work.
 function classify(rel) {
   if (/^(index|log)\.md$/.test(rel)) return "bookkeeping"
-  if (isSourceNote(rel)) return "source"
+  if (rel.split("/").includes(ANSWERS_FOLDER)) return "answer"
+  if (isPrivateNote(rel)) return "source"
   if (rel.startsWith("shared/")) return "shared"
   if (rel.includes("/lesson-plans/")) return "lesson"
   if (rel.includes("/unit-plans/")) return "unit"
@@ -205,7 +214,7 @@ async function readVault() {
     // before they try to publish rather than after it blocks them.
     // A note on a source file repeats that file's dates, right or wrong, and is
     // never published, so neither check has anything to say about it.
-    const note = isSourceNote(rel)
+    const note = isPrivateNote(rel)
     const dateIssues =
       note || rel === cfg.calendarPage ? [] : checkPageDates(rel, tn.body, calendar)
     // The same tripwires the publish run will apply, shown while the teacher
@@ -258,7 +267,8 @@ async function materials() {
   return out.sort((a, b) => a.rel.localeCompare(b.rel))
 }
 
-const NOTE_IS_PRIVATE = "Notes on your files are only for you, so they cannot be published."
+const NOTE_IS_PRIVATE =
+  "Notes on your files and saved answers are only for you, so they cannot be published."
 
 // ── One page, as students would read it ─────────────────────────────────────
 
@@ -302,7 +312,7 @@ async function builtPage(rel, full) {
 // words. It is kept apart from the build's cache, which is committed and sent
 // to the host: a page someone only previewed is still private.
 async function previewRewrite(rel, version) {
-  if (isSourceNote(rel)) throw new UserError(NOTE_IS_PRIVATE)
+  if (isPrivateNote(rel)) throw new UserError(NOTE_IS_PRIVATE)
   const { body, version: now } = await readPage(safeVaultPath(rel))
   if (version !== now)
     throw new UserError("This page changed on disk after you opened it. Open it again first.", 409)
@@ -541,6 +551,92 @@ async function readSource({ checked, rel }) {
   }
 }
 
+// ── Asking ──────────────────────────────────────────────────────────────────
+// No list to confirm before each question, because nothing new can be in it: a
+// file is looked in only if the teacher has already agreed to send it, by having
+// it read, and it has not changed since. The screen says what is looked in and
+// where it goes.
+
+const givenAnswers = new Map()
+
+async function askScope(dir) {
+  const course = cfg.courses.find((c) => c.dir === dir)
+  if (!course && !["shared", "all"].includes(dir))
+    throw new UserError("Choose which course to ask about.")
+  const all = dir === "all"
+  const codes = [course && basename(dir), "shared"]
+  const files = (await materials()).filter((f) => f.readable && (all || codes.includes(f.course)))
+  const { pages, calendar } = await readVault()
+  const known = files.filter((f) => f.note && !f.changed)
+  return {
+    course: course ?? { dir: "shared", name: all ? "All courses" : "Shared" },
+    about: course
+      ? `${course.name}${course.cohort ? ` (${course.cohort})` : ""}`
+      : all
+        ? "all of their courses"
+        : "what their courses share",
+    calendar,
+    unread: files.filter((f) => !known.includes(f)).map((f) => f.rel),
+    material: await gather({
+      vault: VAULT,
+      scans: SCANS,
+      files: known.map((f) => ({ rel: f.rel, full: join(RAW, f.rel), note: f.note })),
+      pages: pages
+        .filter((p) => !["bookkeeping", "source", "answer"].includes(p.kind))
+        .filter((p) => all || !p.course || p.course === dir)
+        .map((p) => p.rel),
+    }),
+  }
+}
+
+async function askOptions(dir) {
+  const { material, unread } = await askScope(dir)
+  const of = (kind) => material.docs.filter((d) => d.kind === kind)
+  return {
+    to: modelName(),
+    files: of("file").map((d) => d.rel),
+    pages: of("page").map((d) => d.title),
+    unread: [...unread, ...material.unopened],
+    cost: material.docs.length ? costRange(Math.min(material.chars, SEND), [200, 1500]) : null,
+  }
+}
+
+async function askFiles({ dir, question, after }) {
+  const before = after ? givenAnswers.get(after) : null
+  if (after && before?.dir !== dir)
+    throw new UserError("That conversation is no longer in memory. Start a new one.", 404)
+  const { course, about, calendar, material } = await askScope(dir)
+  const earlier = before ? [...before.earlier, before.reply] : []
+  const reply = await answer(material, question, {
+    about,
+    calendar,
+    earlier,
+    spelling: cfg.site.spelling,
+    provider: PROVIDER,
+    onUsage: (rows) => recordUsage(join(HERE, "pilot-usage.jsonl"), PROVIDER, rows, "ask"),
+  })
+  const { body, ...shown } = reply
+  return {
+    ...shown,
+    id: keep(givenAnswers, { dir, course, earlier, reply }),
+    html: previewHtml(body),
+  }
+}
+
+async function keepAnswer(id) {
+  const given = givenAnswers.get(id)
+  if (!given) throw new UserError("That answer is no longer in memory. Ask again.", 404)
+  // Held, not dropped: a follow-up still needs it, and a second click must not
+  // save it twice.
+  given.saved ??= inTurn(() => saveAnswer({ vault: VAULT, root: VAULT_ROOT, ...given })).catch(
+    (err) => {
+      given.saved = null
+      throw err
+    },
+  )
+  return given.saved
+}
+
 async function waitingChanges() {
   const all = await pendingChanges.list()
   return Promise.all(all.map(async (c) => ({ ...c, fits: await stillFits(VAULT, c) })))
@@ -735,7 +831,7 @@ const server = createServer(async (req, res) => {
         plainHtml: previewHtml(afterRewrite(page, titles)),
         built: approved ? await builtPage(rel, full) : null,
         // Pages already written for students are never rewritten.
-        rewrites: !cfg.skipReframe.includes(rel) && !isSourceNote(rel),
+        rewrites: !cfg.skipReframe.includes(rel) && !isPrivateNote(rel),
       })
     }
 
@@ -770,6 +866,15 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "POST" && path === "/api/notes")
       return json(res, 201, await readSource(await readBody(req)))
+
+    if (path === "/api/ask/options")
+      return json(res, 200, await askOptions(url.searchParams.get("dir")))
+
+    if (req.method === "POST" && path === "/api/ask")
+      return json(res, 200, await askFiles(await readBody(req)))
+
+    if (req.method === "POST" && path === "/api/ask/save")
+      return json(res, 201, await keepAnswer((await readBody(req)).id))
 
     if (req.method === "POST" && path === "/api/changes/accept")
       return json(res, 200, await acceptChange((await readBody(req)).id))
@@ -817,7 +922,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && (path === "/api/approve" || path === "/api/unapprove")) {
       const { rel, version } = await readBody(req)
       const approved = path === "/api/approve"
-      if (approved && isSourceNote(String(rel))) throw new UserError(NOTE_IS_PRIVATE)
+      if (approved && isPrivateNote(String(rel))) throw new UserError(NOTE_IS_PRIVATE)
       return json(res, 200, {
         rel,
         approved,

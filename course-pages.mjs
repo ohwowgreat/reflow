@@ -182,7 +182,7 @@ export async function recordCourse({ root, wiki, course }) {
 
 // A page written in the app: its line in the index goes under its course's own
 // lines, and the log says what it was written from.
-export async function recordPage({ wiki, dir, rel, title, line, did, note }) {
+export async function recordPage({ wiki, dir, rel, title, line, did, note, op = "ingest" }) {
   const target = rel.replace(/\.md$/, "")
   const index = await editPage(join(wiki, "index.md"), (page) => {
     const lines = page.split("\n")
@@ -196,7 +196,7 @@ export async function recordPage({ wiki, dir, rel, title, line, did, note }) {
     lines.splice(last + 1, 0, `- [[${target}|${title}]] — ${line}`)
     return lines.join("\n")
   })
-  const log = await appendLog(wiki, `${did}: ${title}`, note, "ingest")
+  const log = await appendLog(wiki, `${did}: ${title}`, note, op)
   return missed({ "index.md": index, "log.md": log })
 }
 

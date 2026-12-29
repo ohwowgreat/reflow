@@ -405,3 +405,76 @@ test("a photo is sent as a picture only once asked, and copied out only once", a
   assert.equal((await app.post("/api/draft/check", draft)).data.files[0].problem, null)
   assert.equal(sent.length, 2)
 })
+
+test("a question looks only in files already read, and a kept answer stays private", async (t) => {
+  const sent = []
+  const model = createServer(async (req, res) => {
+    let body = ""
+    for await (const c of req) body += c
+    const user = JSON.parse(body).messages[1].content
+    sent.push(user)
+    res.setHeader("content-type", "application/json")
+    const content = user.includes("The question:")
+      ? '<answer>\nOn Wed 16 September 2026 [1].\n</answer><sources><source n="1" path="raw/bio/syllabus.txt">Quiz on Wed 16 September</source></sources>'
+      : "<note>\n# Syllabus\n\n## What it is\nA syllabus.\n</note><changes></changes>"
+    res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }))
+  })
+  await new Promise((ready) => model.listen(0, "127.0.0.1", ready))
+  const s = await makeSite({
+    config: {
+      provider: {
+        kind: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${model.address().port}/v1`,
+        model: "x",
+      },
+    },
+  })
+  const app = await startApp(s.site)
+  t.after(async () => {
+    await app.stop()
+    model.close()
+    await rm(s.root, { recursive: true, force: true, maxRetries: 10 })
+  })
+  const raw = join(s.vaultRoot, "raw", "bio")
+  await writeFile(join(raw, "syllabus.txt"), "Quiz on Wed 16 September 2026.")
+  await writeFile(join(raw, "class-list.txt"), "Marmalade Jones, grade C.")
+  const options = async () => (await app.get("/api/ask/options?dir=classes/bio")).data
+  assert.deepEqual((await options()).unread, ["bio/class-list.txt", "bio/syllabus.txt"])
+
+  const form = { dir: "classes/bio", sources: ["bio/syllabus.txt"] }
+  const { checked } = (await app.post("/api/notes/check", form)).data
+  await app.post("/api/notes", { checked, rel: "bio/syllabus.txt" })
+  sent.length = 0
+  const ready = await options()
+  assert.deepEqual([ready.files, ready.unread], [["bio/syllabus.txt"], ["bio/class-list.txt"]])
+  assert.equal(sent.length, 0)
+
+  assert.equal((await app.post("/api/ask", { dir: "../bio", question: "When?" })).status, 400)
+  const ask = (more) =>
+    app.post("/api/ask", { dir: "classes/bio", question: "When is it?", ...more })
+  const got = await ask()
+  assert.equal(got.status, 200)
+  assert.equal(got.data.sources[0].found, true)
+  assert.match(got.data.html, /16 September 2026 \[1\]/)
+  assert.match(sent[0], /Quiz on Wed 16 September 2026/)
+  assert.doesNotMatch(sent[0], /Marmalade/)
+  assert.equal((await ask({ after: got.data.id })).status, 200)
+  assert.match(sent[1], /earlier_in_this_conversation/)
+  assert.equal((await ask({ dir: "all", after: got.data.id })).status, 404)
+
+  // Two clicks save once, and there is no way to publish it.
+  const [one, two] = await Promise.all(
+    [1, 2].map(() => app.post("/api/ask/save", { id: got.data.id })),
+  )
+  assert.equal(one.status, 201)
+  assert.equal(two.data.rel, one.data.rel)
+  const { version } = (await app.get(`/api/page?rel=${one.data.rel}`)).data
+  assert.equal((await app.post("/api/approve", { rel: one.data.rel, version })).status, 400)
+
+  // Changed since it was read, so nobody has agreed to send what it says now.
+  await writeFile(join(raw, "syllabus.txt"), "Marmalade again.")
+  assert.deepEqual((await options()).files, [])
+  sent.length = 0
+  await ask()
+  assert.doesNotMatch(sent.join(""), /Marmalade/)
+})

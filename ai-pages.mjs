@@ -1,6 +1,6 @@
 // ai-pages.mjs — the rules shared by everything here that asks a model to write
-// for the vault: drafting a plan (plan-draft.mjs) and reading a source file
-// (source-notes.mjs).
+// for the vault: drafting a plan (plan-draft.mjs), reading a source file
+// (source-notes.mjs) and answering a question (ask.mjs).
 //
 // What is sent has its Teacher notes cut. What comes back is held to what was
 // sent: a date, weekday or web address from nowhere is named, and a link to a
@@ -8,8 +8,8 @@
 // vault's own history as a commit of just those files.
 
 import { execFile as execFileCb } from "node:child_process"
-import { readFile, stat } from "node:fs/promises"
-import { basename, join } from "node:path"
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import { promisify } from "node:util"
 import { rewriteDateProblems } from "./date-check.mjs"
 import { stripTeacherNotes } from "./filter.mjs"
@@ -148,6 +148,21 @@ export function madeUp(given, page, cal) {
 }
 
 // ── What is saved ───────────────────────────────────────────────────────────
+
+// Adds a page at `stem`.md, or numbered if that name is taken, and returns its
+// path. An earlier page is never written over: the teacher may have added to it.
+export async function addPage(vault, stem, text) {
+  await mkdir(dirname(join(vault, stem)), { recursive: true })
+  for (let n = 1; ; n++) {
+    const rel = `${stem}${n > 1 ? `-${n}` : ""}.md`
+    try {
+      await writeFile(join(vault, rel), text, { flag: "wx" })
+      return rel
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err
+    }
+  }
+}
 
 // Only these pages (paths inside the wiki), whatever else is waiting there. A
 // vault without git, or a commit that fails, costs the history and nothing else.
