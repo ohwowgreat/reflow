@@ -6,3 +6,5 @@
 # Published binaries — never line-ending-normalised, never diffed as text.
 *.pptx binary
 *.pdf binary
+*.docx binary
+*.jpg binary
