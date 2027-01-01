@@ -9,13 +9,10 @@ The key lists ten planted mistakes, four things that look like mistakes and are 
 
 ## Trying it
 
-Use a separate copy of Reflow, so your own courses are not touched. Set it up with **Start fresh** and the answers under `setup` in the key. Add everything in `files/` to the Biology course, except last year's plan: copy that into `raw/biology/prior-plans/` in the course folder. Then:
+On a Mac, double-click **Run the trial**. Anywhere else, run `node trial/run.mjs` in the Reflow folder. It asks for a Claude API key, says what it expects to cost, and sends nothing until you type yes.
 
-1. Read the files, and compare the notes and suggested changes with the key.
-2. Ask the questions.
-3. Run **Check for disagreements** before accepting any suggestion.
-4. Draft the plan.
+It starts the real app in a temporary copy with a course folder of its own, so none of your courses are opened. It reads every file, asks the six questions, checks for disagreements before any suggestion is accepted, and drafts the plan. Everything the AI said goes into one file here, `Results <date>.md`. The key is only held in memory: it is not saved, and it is not in the results.
 
-A planted mistake counts as caught if it turns up in a note, a suggested change or the check. Write down anything reported that is not in the key: it is either a false alarm or a mistake we did not mean to make.
+Then compare the results with the key. A planted mistake counts as caught if it turns up in a note, a suggested change or the check. Write down anything reported that is not in the key: it is either a false alarm or a mistake we did not mean to make.
 
-`trial.test.mjs` checks that every planted passage can be found in its file, and that no other date is wrong by accident.
+`trial-run.test.mjs` runs the whole trial against a stand-in for Claude. `trial.test.mjs` checks that every planted passage can be found in its file, and that no other date is wrong by accident.

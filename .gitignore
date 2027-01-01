@@ -32,6 +32,9 @@ course-checks.json.part
 # Never committed: they are the teacher's private files, as text.
 scan-text/
 
+# What the AI said about the made-up course, each time it was tried.
+trial/Results*.md
+
 # Secrets — SITE_PASSWORD and API keys live in the environment (Vercel / Keychain)
 # and a local .env, never in git.
 .env
